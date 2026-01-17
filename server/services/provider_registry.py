@@ -254,7 +254,7 @@ STT_PROVIDERS: Final[dict[STTProviderId, STTProviderConfig]] = {
                 "aws_secret_access_key": "aws_secret_access_key",
                 "aws_region": "region",
             },
-            required_fields=("aws_access_key_id", "aws_secret_access_key"),
+            required_fields=("aws_access_key_id", "aws_secret_access_key", "aws_transcribe_enabled"),
         ),
     ),
     STTProviderId.AZURE: STTProviderConfig(

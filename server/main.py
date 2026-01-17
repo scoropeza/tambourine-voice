@@ -173,6 +173,7 @@ async def run_pipeline(
     turn_controller = TurnController()
     # Wire up turn controller to context manager for context reset coordination
     turn_controller.set_context_manager(context_manager)
+    turn_controller.set_transcription_timeout(services.settings.stt_timeout)
 
     # RTVIProcessor handles the RTVI protocol (client messages, server responses)
     rtvi_processor = RTVIProcessor()

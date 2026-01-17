@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     aws_session_token: str | None = Field(
         None, description="AWS session token (for temporary credentials)"
     )
+    aws_transcribe_enabled: bool = Field(
+        False, description="Enable AWS Transcribe STT (requires AWS credentials)"
+    )
     azure_speech_key: str | None = Field(None, description="Azure Speech API key")
     azure_speech_region: str | None = Field(None, description="Azure Speech region")
     whisper_enabled: bool = Field(
@@ -67,6 +70,9 @@ class Settings(BaseSettings):
     # Server Configuration (optional, has defaults)
     host: str = Field("127.0.0.1", description="Host to bind the server to")
     port: int = Field(8765, description="Port to listen on")
+    stt_timeout: float = Field(
+        3.0, description="Seconds to wait for STT after recording stops"
+    )
 
     @model_validator(mode="after")
     def validate_at_least_one_provider(self) -> Self:
