@@ -25,7 +25,10 @@ class Settings(BaseSettings):
     aws_secret_access_key: str | None = Field(
         None, description="AWS secret access key for Transcribe"
     )
-    aws_region: str | None = Field(None, description="AWS region for Transcribe")
+    aws_region: str | None = Field(None, description="AWS region for Transcribe/Bedrock")
+    aws_session_token: str | None = Field(
+        None, description="AWS session token (for temporary credentials)"
+    )
     azure_speech_key: str | None = Field(None, description="Azure Speech API key")
     azure_speech_region: str | None = Field(None, description="Azure Speech region")
     whisper_enabled: bool = Field(
@@ -54,6 +57,9 @@ class Settings(BaseSettings):
         None, description="Ollama model name (e.g., llama3.2, mistral, qwen2.5)"
     )
     openrouter_api_key: str | None = Field(None, description="OpenRouter API key for LLM")
+    bedrock_model: str | None = Field(
+        None, description="Amazon Bedrock model ID (e.g., amazon.nova-2-lite-v1:0)"
+    )
 
     # Logging
     log_level: str = Field("INFO", description="Logging level")
