@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core test runner for prompt evaluation test bed (Mode A - LLM only)."""
+"""Core test runner for prompt evaluation test bed (Mode A - LLM only, Mode B - pipeline)."""
 
 import argparse
 import difflib
@@ -20,6 +20,15 @@ from rich.table import Table
 import sys
 sys.path.append(str(Path(__file__).parent.parent.parent / "server"))
 from processors.llm import combine_prompt_sections, MAIN_PROMPT_DEFAULT, ADVANCED_PROMPT_DEFAULT, DICTIONARY_PROMPT_DEFAULT
+
+# Try to import server modules for pipeline mode
+try:
+    from config.settings import Settings
+    from services.providers import create_llm_service, LLMProviderId
+    PIPELINE_MODE_AVAILABLE = True
+except ImportError as e:
+    PIPELINE_MODE_AVAILABLE = False
+    PIPELINE_IMPORT_ERROR = str(e)
 
 console = Console()
 
@@ -72,6 +81,39 @@ def parse_test_cases(file_path: Path) -> List[TestCase]:
             ))
     
     return test_cases
+
+def run_test_pipeline(test_case: TestCase, combined_prompt: str) -> tuple[str, float]:
+    """Run test using server's configured LLM provider via Bedrock."""
+    if not PIPELINE_MODE_AVAILABLE:
+        raise RuntimeError(f"Pipeline mode not available: {PIPELINE_IMPORT_ERROR}")
+    
+    # Load settings from server config
+    settings = Settings()
+    
+    # Get the Bedrock model from settings (same as server uses)
+    model_id = settings.bedrock_model or "us.amazon.nova-2-lite-v1:0"
+    region = settings.aws_region or "us-west-2"
+    
+    # Use Bedrock directly with server's configured model
+    client = boto3.client("bedrock-runtime", region_name=region)
+    
+    start_time = time.time()
+    
+    response = client.converse(
+        modelId=model_id,
+        messages=[{"role": "user", "content": [{"text": test_case.input}]}],
+        system=[{"text": combined_prompt}],
+        inferenceConfig={"maxTokens": 1000, "temperature": 0.0}
+    )
+    
+    response_time = time.time() - start_time
+    
+    output_content = response["output"]["message"]["content"]
+    text_parts = [block["text"] for block in output_content if "text" in block]
+    output = text_parts[-1] if text_parts else ""
+    
+    return output.strip(), response_time
+
 
 def call_nova_lite(prompt: str, user_input: str, region: str = "us-west-2") -> tuple[str, float]:
     """Call Nova Lite 2 via Bedrock - the system under test."""
@@ -211,10 +253,13 @@ def normalize_text(text: str) -> str:
     """Normalize text for comparison (case-insensitive, whitespace-normalized)."""
     return ' '.join(text.lower().split())
 
-def run_test(test_case: TestCase, combined_prompt: str, region: str) -> TestResult:
+def run_test(test_case: TestCase, combined_prompt: str, region: str, mode: str = "llm") -> TestResult:
     """Run a single test case."""
     try:
-        actual_output, response_time = call_nova_lite(combined_prompt, test_case.input, region)
+        if mode == "pipeline":
+            actual_output, response_time = run_test_pipeline(test_case, combined_prompt)
+        else:  # mode == "llm"
+            actual_output, response_time = call_nova_lite(combined_prompt, test_case.input, region)
         
         # Compare normalized versions
         expected_norm = normalize_text(test_case.expected)
@@ -413,7 +458,7 @@ def calculate_net_score(prev_results: List[TestResult], curr_results: List[TestR
     net_score = len(newly_passing) - len(newly_failing)
     return net_score, newly_passing, newly_failing
 
-def generate_summary(iteration_history: list, output_dir: Path, stop_reason: str):
+def generate_summary(iteration_history: list, output_dir: Path, stop_reason: str, mode: str):
     """Generate summary.md with pass rate progression and best iteration."""
     if not iteration_history:
         return
@@ -421,7 +466,7 @@ def generate_summary(iteration_history: list, output_dir: Path, stop_reason: str
     summary_lines = [
         "# Test Run Summary\n",
         f"**Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"**Mode:** llm",
+        f"**Mode:** {mode}",
         f"**Total Iterations:** {len(iteration_history)}",
         f"**Final Result:** {stop_reason}\n",
         "## Pass Rate Progression\n",
@@ -545,7 +590,7 @@ def generate_recommendation(iteration_history: list, output_dir: Path):
     (rec_dir / "report.html").write_text(html_content)
 
 def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str, 
-                      max_iterations: int, no_iterate: bool, skip_analysis: bool, verbose: bool) -> int:
+                      max_iterations: int, no_iterate: bool, skip_analysis: bool, verbose: bool, mode: str) -> int:
     """Run the main iteration loop with prompt synthesis."""
     current_prompts = {
         "main": MAIN_PROMPT_DEFAULT,
@@ -574,7 +619,7 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
         for i, test_case in enumerate(test_cases, 1):
             if verbose:
                 console.print(f"Running {test_case.id} ({i}/{len(test_cases)})")
-            result = run_test(test_case, combined_prompt, region)
+            result = run_test(test_case, combined_prompt, region, mode)
             results.append(result)
         
         # Run failure analysis
@@ -692,7 +737,7 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
         prev_results = results
     
     # Generate summary and recommendations
-    generate_summary(iteration_history, output_dir, stop_reason)
+    generate_summary(iteration_history, output_dir, stop_reason, mode)
     generate_recommendation(iteration_history, output_dir)
     
     console.print(f"\n[green]Results saved to {output_dir}/[/green]")
@@ -763,8 +808,10 @@ def main():
     
     args = parser.parse_args()
     
-    if args.mode != "llm":
-        console.print("[red]Only LLM mode is currently implemented[/red]")
+    # Check pipeline mode availability
+    if args.mode == "pipeline" and not PIPELINE_MODE_AVAILABLE:
+        console.print(f"[red]Pipeline mode not available: {PIPELINE_IMPORT_ERROR}[/red]")
+        console.print("[yellow]Make sure you're running from the correct directory and server dependencies are installed[/yellow]")
         return 1
     
     # Setup paths - output dir relative to script location
@@ -786,11 +833,15 @@ def main():
         test_cases = test_cases[:args.limit]
         console.print(f"[yellow]Limited to {len(test_cases)} test cases[/yellow]")
     
-    # Get AWS region
+    # Get AWS region (only needed for LLM mode)
     region = os.getenv("AWS_REGION", "us-west-2")
     
     if args.verbose:
-        console.print(f"Using AWS region: {region}")
+        console.print(f"Mode: {args.mode}")
+        if args.mode == "llm":
+            console.print(f"Using AWS region: {region}")
+        elif args.mode == "pipeline":
+            console.print("Using server configuration from .env")
     
     # Run iteration loop
     return run_iteration_loop(
@@ -800,7 +851,8 @@ def main():
         max_iterations=args.max_iterations,
         no_iterate=args.no_iterate,
         skip_analysis=args.skip_analysis,
-        verbose=args.verbose
+        verbose=args.verbose,
+        mode=args.mode
     )
 
 if __name__ == "__main__":
