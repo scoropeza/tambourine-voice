@@ -38,6 +38,7 @@ class TestResult:
     actual_output: str
     passed: bool
     response_time: float
+    analysis: dict | None = None  # {"reason": ..., "fix": ..., "fix_type": ...}
 
 def parse_test_cases(file_path: Path) -> List[TestCase]:
     """Parse test cases from markdown file."""
@@ -142,6 +143,69 @@ def call_claude_opus(prompt: str, user_input: str, region: str = "us-west-2") ->
     
     return output.strip(), response_time
 
+def analyze_failure(test_case: TestCase, actual_output: str, region: str) -> dict:
+    """Analyze why a test failed using Claude Opus. Returns structured JSON."""
+    section_prompts = {
+        "main": MAIN_PROMPT_DEFAULT,
+        "advanced": ADVANCED_PROMPT_DEFAULT,
+        "dictionary": DICTIONARY_PROMPT_DEFAULT
+    }
+    
+    current_section = section_prompts.get(test_case.section, "")
+    
+    analysis_prompt = f"""A dictation formatting test failed.
+
+**Test ID:** {test_case.id}
+**Section:** {test_case.section}
+**Category:** {test_case.category}
+
+**Input:** "{test_case.input}"
+**Expected:** "{test_case.expected}"
+**Actual:** "{actual_output}"
+
+**Current prompt section ({test_case.section}):**
+{current_section}
+
+Analyze why this test failed and provide a fix.
+
+Respond with ONLY valid JSON in this exact format:
+{{
+  "reason": "Brief explanation of why the test failed",
+  "section": "{test_case.section}",
+  "fix_type": "add_entry|modify_rule|add_rule",
+  "fix_description": "Human-readable description of what to change in the {test_case.section} prompt",
+  "fix_content": "The exact text to add or modify"
+}}"""
+    
+    try:
+        response, _ = call_claude_opus("You are an expert at analyzing dictation formatting failures. Respond only with valid JSON.", analysis_prompt, region)
+        # Parse JSON from response
+        json_match = re.search(r'\{[^{}]*\}', response, re.DOTALL)
+        if json_match:
+            return json.loads(json_match.group())
+        return {"reason": response, "section": test_case.section, "fix_type": "unknown", "fix_description": "", "fix_content": ""}
+    except Exception as e:
+        return {"reason": f"Analysis failed: {e}", "section": test_case.section, "fix_type": "error", "fix_description": "", "fix_content": ""}
+
+def run_failure_analysis(results: List[TestResult], region: str, skip_analysis: bool = False) -> List[TestResult]:
+    """Run failure analysis on failed tests."""
+    if skip_analysis:
+        return results
+    
+    failures = [r for r in results if not r.passed]
+    if not failures:
+        return results
+    
+    console.print(f"\n[yellow]Analyzing {len(failures)} failures...[/yellow]")
+    
+    for i, result in enumerate(failures, 1):
+        console.print(f"Analyzing {result.test_case.id} ({i}/{len(failures)})")
+        analysis = analyze_failure(result.test_case, result.actual_output, region)
+        result.analysis = analysis
+    
+    return results
+
+
 def normalize_text(text: str) -> str:
     """Normalize text for comparison (case-insensitive, whitespace-normalized)."""
     return ' '.join(text.lower().split())
@@ -207,6 +271,27 @@ def save_results(results: List[TestResult], output_dir: Path, iteration: int):
     
     (iter_dir / "results.md").write_text("\n".join(results_md))
     
+    # Save failures.md with analysis
+    if failures:
+        failures_md = ["# Failure Analysis\n"]
+        for result in failures:
+            failures_md.append(f"## {result.test_case.id}: {result.test_case.name}")
+            failures_md.append(f"**Section:** {result.test_case.section}")
+            failures_md.append(f"**Input:** {result.test_case.input}")
+            failures_md.append(f"**Expected:** {result.test_case.expected}")
+            failures_md.append(f"**Actual:** {result.actual_output}")
+            failures_md.append("")
+            
+            if result.analysis:
+                failures_md.append(f"**Reason:** {result.analysis.get('reason', 'N/A')}")
+                failures_md.append(f"**Section to fix:** {result.analysis.get('section', 'N/A')}")
+                failures_md.append(f"**Fix type:** {result.analysis.get('fix_type', 'N/A')}")
+                failures_md.append(f"**Fix description:** {result.analysis.get('fix_description', 'N/A')}")
+                failures_md.append(f"**Fix content:** `{result.analysis.get('fix_content', 'N/A')}`")
+                failures_md.append("")
+        
+        (iter_dir / "failures.md").write_text("\n".join(failures_md))
+    
     # Save score.json
     passed_tests = [r.test_case.id for r in results if r.passed]
     failed_tests = [r.test_case.id for r in results if not r.passed]
@@ -251,6 +336,10 @@ def print_summary(results: List[TestResult]):
             console.print(f"  [dim]Input:[/dim] {r.test_case.input}")
             console.print(f"  [dim]Expected:[/dim] {r.test_case.expected}")
             console.print(f"  [dim]Actual:[/dim] {r.actual_output}")
+            if r.analysis:
+                console.print(f"  [dim]Reason:[/dim] {r.analysis.get('reason', 'N/A')}")
+                console.print(f"  [dim]Fix ({r.analysis.get('section', 'N/A')} prompt):[/dim] {r.analysis.get('fix_description', 'N/A')}")
+                console.print(f"  [dim]Content:[/dim] {r.analysis.get('fix_content', 'N/A')}")
     
     # Print overall stats
     passed = sum(1 for r in results if r.passed)
@@ -275,6 +364,8 @@ def main():
                        help="Show detailed progress")
     parser.add_argument("--limit", type=int, default=None,
                        help="Limit number of test cases to run (for testing)")
+    parser.add_argument("--skip-analysis", action="store_true",
+                       help="Skip failure analysis with Claude Opus (faster testing)")
     
     args = parser.parse_args()
     
@@ -327,6 +418,9 @@ def main():
         
         result = run_test(test_case, combined_prompt, region)
         results.append(result)
+    
+    # Run failure analysis
+    results = run_failure_analysis(results, region, args.skip_analysis)
     
     # Save and display results
     save_results(results, output_dir, 1)

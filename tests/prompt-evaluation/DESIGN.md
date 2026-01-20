@@ -122,7 +122,8 @@ python run_tests.py [OPTIONS]
 | `--provider` | (from settings) | LLM provider to use |
 | `--no-iterate` | false | Run single iteration only |
 | `--output-dir` | `results/` | Output directory |
-| `--verbose` | false | Show detailed progress |
+| `--skip-analysis` | false | Skip failure analysis (faster testing) |
+| `--limit` | none | Limit number of test cases to run |
 
 ---
 
@@ -248,28 +249,25 @@ class TestCase:
 
 ## Failure Analysis Prompt
 
-When a test fails, the system asks the LLM:
+When a test fails, the system calls Claude Opus 4.5 to analyze the failure and returns structured JSON:
 
+```json
+{
+  "reason": "The dictionary lacks an entry for 'EC2'. The phonetic input 'easy two' was interpreted literally.",
+  "section": "dictionary",
+  "fix_type": "add_entry",
+  "fix_description": "Add phonetic mapping for EC2 to the dictionary entries",
+  "fix_content": "easy two = EC2"
+}
 ```
-A dictation formatting test failed.
 
-**Test ID:** TC001
-**Section:** dictionary
-**Category:** technical-terms
+### Fix Types
 
-**Input:** "deploy the lambda function"
-**Expected:** "Deploy the Lambda function."
-**Actual:** "Deploy the lambda function."
-
-**Current prompt section:**
-[dictionary prompt content]
-
-Questions:
-1. Why did this test fail?
-2. What specific change to the dictionary section would fix this?
-
-Provide a brief explanation and a concrete fix.
-```
+| Type | Description |
+|------|-------------|
+| `add_entry` | Add new entry to dictionary |
+| `modify_rule` | Change existing rule in main/advanced |
+| `add_rule` | Add new rule to main/advanced |
 
 ---
 
