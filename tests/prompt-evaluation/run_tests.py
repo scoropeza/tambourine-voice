@@ -235,7 +235,7 @@ def run_test(test_case: TestCase, combined_prompt: str, region: str) -> TestResu
             response_time=0.0
         )
 
-def save_results(results: List[TestResult], output_dir: Path, iteration: int):
+def save_results(results: List[TestResult], output_dir: Path, iteration: int, prompts: dict = None):
     """Save test results to files."""
     iter_dir = output_dir / f"iteration_{iteration}"
     iter_dir.mkdir(parents=True, exist_ok=True)
@@ -244,9 +244,14 @@ def save_results(results: List[TestResult], output_dir: Path, iteration: int):
     prompts_dir = iter_dir / "prompts"
     prompts_dir.mkdir(exist_ok=True)
     
-    (prompts_dir / "main.md").write_text(MAIN_PROMPT_DEFAULT)
-    (prompts_dir / "advanced.md").write_text(ADVANCED_PROMPT_DEFAULT)
-    (prompts_dir / "dictionary.md").write_text(DICTIONARY_PROMPT_DEFAULT)
+    if prompts:
+        (prompts_dir / "main.md").write_text(prompts.get("main", MAIN_PROMPT_DEFAULT))
+        (prompts_dir / "advanced.md").write_text(prompts.get("advanced", ADVANCED_PROMPT_DEFAULT))
+        (prompts_dir / "dictionary.md").write_text(prompts.get("dictionary", DICTIONARY_PROMPT_DEFAULT))
+    else:
+        (prompts_dir / "main.md").write_text(MAIN_PROMPT_DEFAULT)
+        (prompts_dir / "advanced.md").write_text(ADVANCED_PROMPT_DEFAULT)
+        (prompts_dir / "dictionary.md").write_text(DICTIONARY_PROMPT_DEFAULT)
     
     # Save results.md
     results_md = ["# Test Results\n"]
@@ -291,20 +296,183 @@ def save_results(results: List[TestResult], output_dir: Path, iteration: int):
                 failures_md.append("")
         
         (iter_dir / "failures.md").write_text("\n".join(failures_md))
+
+def synthesize_prompts(results: List[TestResult], region: str) -> dict:
+    """Synthesize new prompts based on failure analyses."""
+    failures = [r for r in results if not r.passed and r.analysis]
+    if not failures:
+        return {}
     
-    # Save score.json
-    passed_tests = [r.test_case.id for r in results if r.passed]
-    failed_tests = [r.test_case.id for r in results if not r.passed]
+    # Group failures by section
+    sections = {}
+    for result in failures:
+        section = result.analysis.get("section", "main")
+        if section not in sections:
+            sections[section] = []
+        sections[section].append(result.analysis)
     
-    score_data = {
-        "score": len(passed_tests) - len(failed_tests),  # Simple score for first iteration
-        "passed": passed_tests,
-        "failed": failed_tests,
-        "total": len(results),
-        "pass_rate": len(passed_tests) / len(results) if results else 0
+    new_prompts = {}
+    section_prompts = {
+        "main": MAIN_PROMPT_DEFAULT,
+        "advanced": ADVANCED_PROMPT_DEFAULT,
+        "dictionary": DICTIONARY_PROMPT_DEFAULT
     }
     
-    (iter_dir / "score.json").write_text(json.dumps(score_data, indent=2))
+    for section, analyses in sections.items():
+        current_prompt = section_prompts.get(section, "")
+        
+        # Build synthesis prompt
+        fixes_text = "\n".join([
+            f"{i+1}. {analysis.get('fix_description', 'N/A')}: {analysis.get('fix_content', 'N/A')}"
+            for i, analysis in enumerate(analyses)
+        ])
+        
+        synthesis_prompt = f"""You are optimizing a dictation formatting prompt.
+
+**Section:** {section}
+**Current prompt:**
+{current_prompt}
+
+**Failures and recommended fixes:**
+{fixes_text}
+
+Generate an improved version of this prompt section that:
+1. Incorporates all the recommended fixes
+2. Maintains the existing structure and rules
+3. Does not remove any existing functionality
+
+Output only the new prompt section, no explanations."""
+        
+        try:
+            new_prompt, _ = call_claude_opus(
+                "You are an expert at optimizing dictation formatting prompts. Output only the improved prompt section.",
+                synthesis_prompt,
+                region
+            )
+            new_prompts[section] = new_prompt.strip()
+        except Exception as e:
+            console.print(f"[red]Error synthesizing {section} prompt: {e}[/red]")
+    
+    return new_prompts
+
+def calculate_net_score(prev_results: List[TestResult], curr_results: List[TestResult]) -> tuple[int, list, list]:
+    """Calculate net improvement score between iterations."""
+    if not prev_results:
+        return 0, [], []
+    
+    prev_passed = {r.test_case.id for r in prev_results if r.passed}
+    curr_passed = {r.test_case.id for r in curr_results if r.passed}
+    
+    newly_passing = list(curr_passed - prev_passed)
+    newly_failing = list(prev_passed - curr_passed)
+    
+    net_score = len(newly_passing) - len(newly_failing)
+    return net_score, newly_passing, newly_failing
+
+def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str, 
+                      max_iterations: int, no_iterate: bool, skip_analysis: bool, verbose: bool) -> int:
+    """Run the main iteration loop with prompt synthesis."""
+    current_prompts = {
+        "main": MAIN_PROMPT_DEFAULT,
+        "advanced": ADVANCED_PROMPT_DEFAULT,
+        "dictionary": DICTIONARY_PROMPT_DEFAULT
+    }
+    
+    prev_results = None
+    
+    for iteration in range(1, max_iterations + 1):
+        console.print(f"\n[bold cyan]Iteration {iteration}[/bold cyan]")
+        
+        # Combine current prompts
+        combined_prompt = combine_prompt_sections(
+            main_custom=current_prompts["main"],
+            advanced_enabled=True,
+            advanced_custom=current_prompts["advanced"],
+            dictionary_enabled=True,
+            dictionary_custom=current_prompts["dictionary"]
+        )
+        
+        # Run tests
+        console.print("Running tests...")
+        results = []
+        for i, test_case in enumerate(test_cases, 1):
+            if verbose:
+                console.print(f"Running {test_case.id} ({i}/{len(test_cases)})")
+            result = run_test(test_case, combined_prompt, region)
+            results.append(result)
+        
+        # Run failure analysis
+        results = run_failure_analysis(results, region, skip_analysis)
+        
+        # Save results
+        save_results(results, output_dir, iteration, current_prompts)
+        
+        # Check stopping conditions
+        failures = [r for r in results if not r.passed]
+        
+        # Calculate net score if not first iteration
+        net_score = 0
+        newly_passing = []
+        newly_failing = []
+        if prev_results:
+            net_score, newly_passing, newly_failing = calculate_net_score(prev_results, results)
+        
+        # Save score.json with net score info
+        iter_dir = output_dir / f"iteration_{iteration}"
+        passed_tests = [r.test_case.id for r in results if r.passed]
+        failed_tests = [r.test_case.id for r in results if not r.passed]
+        
+        score_data = {
+            "passed_ids": passed_tests,
+            "failed_ids": failed_tests,
+            "net_score": net_score,
+            "pass_rate": len(passed_tests) / len(results) if results else 0,
+            "newly_passing": newly_passing,
+            "newly_failing": newly_failing
+        }
+        (iter_dir / "score.json").write_text(json.dumps(score_data, indent=2))
+        
+        # Print iteration summary
+        print_summary(results)
+        if prev_results:
+            console.print(f"\n[bold]Net Score:[/bold] {net_score}")
+            if newly_passing:
+                console.print(f"[green]Newly passing:[/green] {', '.join(newly_passing)}")
+            if newly_failing:
+                console.print(f"[red]Newly failing:[/red] {', '.join(newly_failing)}")
+        
+        # Check stopping conditions
+        if not failures:
+            console.print(f"\n[green]✅ All tests pass! Stopped at iteration {iteration}[/green]")
+            break
+        
+        if no_iterate:
+            console.print(f"\n[yellow]Single iteration mode - stopping[/yellow]")
+            break
+        
+        if iteration >= max_iterations:
+            console.print(f"\n[yellow]Max iterations ({max_iterations}) reached[/yellow]")
+            break
+        
+        if prev_results and net_score <= 0:
+            console.print(f"\n[yellow]No improvement (net score: {net_score}) - stopping[/yellow]")
+            break
+        
+        # Synthesize new prompts for next iteration
+        console.print(f"\n[yellow]Synthesizing new prompts for iteration {iteration + 1}...[/yellow]")
+        new_prompts = synthesize_prompts(results, region)
+        
+        if new_prompts:
+            for section, new_prompt in new_prompts.items():
+                current_prompts[section] = new_prompt
+                console.print(f"Updated {section} prompt")
+        else:
+            console.print("[yellow]No prompt changes needed[/yellow]")
+        
+        prev_results = results
+    
+    console.print(f"\n[green]Results saved to {output_dir}/[/green]")
+    return 0
 
 def print_summary(results: List[TestResult]):
     """Print summary table to terminal."""
@@ -395,40 +563,19 @@ def main():
     # Get AWS region
     region = os.getenv("AWS_REGION", "us-west-2")
     
-    # Combine prompts (using defaults with all sections enabled)
-    combined_prompt = combine_prompt_sections(
-        main_custom=None,
-        advanced_enabled=True,
-        advanced_custom=None,
-        dictionary_enabled=True,
-        dictionary_custom=None
-    )
-    
     if args.verbose:
         console.print(f"Using AWS region: {region}")
-        console.print(f"Combined prompt length: {len(combined_prompt)} characters")
     
-    # Run tests
-    console.print("Running tests...")
-    results = []
-    
-    for i, test_case in enumerate(test_cases, 1):
-        if args.verbose:
-            console.print(f"Running {test_case.id} ({i}/{len(test_cases)})")
-        
-        result = run_test(test_case, combined_prompt, region)
-        results.append(result)
-    
-    # Run failure analysis
-    results = run_failure_analysis(results, region, args.skip_analysis)
-    
-    # Save and display results
-    save_results(results, output_dir, 1)
-    print_summary(results)
-    
-    console.print(f"\n[green]Results saved to {output_dir}/iteration_1/[/green]")
-    
-    return 0
+    # Run iteration loop
+    return run_iteration_loop(
+        test_cases=test_cases,
+        output_dir=output_dir,
+        region=region,
+        max_iterations=args.max_iterations,
+        no_iterate=args.no_iterate,
+        skip_analysis=args.skip_analysis,
+        verbose=args.verbose
+    )
 
 if __name__ == "__main__":
     exit(main())
