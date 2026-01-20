@@ -66,7 +66,11 @@ def _create_stt_service_from_config(
     kwargs = config.credential_mapper.map_credentials(settings)
     kwargs.update(config.default_kwargs)
 
-    logger.info(f"Creating STT service: {config.provider_id.value}")
+    # Log with MLX distinction
+    if config.provider_id.value == "whisper_mlx":
+        logger.info(f"Creating STT service: {config.provider_id.value} (Apple Silicon MLX backend)")
+    else:
+        logger.info(f"Creating STT service: {config.provider_id.value}")
 
     # Direct instantiation - service_class is type-checked at import time
     return config.service_class(**kwargs)

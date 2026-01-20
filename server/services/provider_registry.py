@@ -30,7 +30,7 @@ from pipecat.services.openai.stt import OpenAISTTService
 from pipecat.services.openrouter.llm import OpenRouterLLMService
 from pipecat.services.speechmatics.stt import SpeechmaticsSTTService
 from pipecat.services.stt_service import STTService
-from pipecat.services.whisper.stt import WhisperSTTService
+from pipecat.services.whisper.stt import WhisperSTTService, WhisperSTTServiceMLX
 
 # Custom service for Nemotron ASR
 from services.nvidia_stt import NVidiaWebSocketSTTService
@@ -58,6 +58,7 @@ class STTProviderId(StrEnum):
     NEMOTRON = "nemotron"
     OPENAI = "openai"
     WHISPER = "whisper"
+    WHISPER_MLX = "whisper_mlx"
 
 
 class LLMProviderId(StrEnum):
@@ -316,6 +317,15 @@ STT_PROVIDERS: Final[dict[STTProviderId, STTProviderConfig]] = {
         service_class=WhisperSTTService,
         credential_mapper=NoAuthMapper(
             availability_fields=("whisper_enabled",),
+            field_mapping={"whisper_model": "model"},
+        ),
+    ),
+    STTProviderId.WHISPER_MLX: STTProviderConfig(
+        provider_id=STTProviderId.WHISPER_MLX,
+        display_name="Whisper (MLX)",
+        service_class=WhisperSTTServiceMLX,
+        credential_mapper=NoAuthMapper(
+            availability_fields=("whisper_mlx_enabled",),
             field_mapping={"whisper_model": "model"},
         ),
     ),
