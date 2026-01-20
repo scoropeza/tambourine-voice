@@ -243,11 +243,12 @@ export function ProvidersSettings() {
 								onChange={setSliderValue}
 								onChangeEnd={handleSTTTimeoutChange}
 								min={0.5}
-								max={3.0}
-								step={0.1}
+								max={10.0}
+								step={0.5}
 								marks={[
 									{ value: 0.5, label: "0.5s" },
-									{ value: 3.0, label: "3.0s" },
+									{ value: 5.0, label: "5s" },
+									{ value: 10.0, label: "10s" },
 								]}
 								styles={{
 									root: { flex: 1 },
