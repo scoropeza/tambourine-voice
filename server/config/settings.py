@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     whisper_enabled: bool = Field(
         False, description="Enable local Whisper STT (requires model setup)"
     )
+    whisper_model: str | None = Field(
+        None, description="Whisper model ID (e.g., 'large-v3-turbo', 'medium')"
+    )
     nemotron_asr_url: str | None = Field(
         None, description="Nemotron ASR WebSocket URL (ws:// or wss://)"
     )
