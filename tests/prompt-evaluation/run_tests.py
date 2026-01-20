@@ -413,6 +413,137 @@ def calculate_net_score(prev_results: List[TestResult], curr_results: List[TestR
     net_score = len(newly_passing) - len(newly_failing)
     return net_score, newly_passing, newly_failing
 
+def generate_summary(iteration_history: list, output_dir: Path, stop_reason: str):
+    """Generate summary.md with pass rate progression and best iteration."""
+    if not iteration_history:
+        return
+    
+    summary_lines = [
+        "# Test Run Summary\n",
+        f"**Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"**Mode:** llm",
+        f"**Total Iterations:** {len(iteration_history)}",
+        f"**Final Result:** {stop_reason}\n",
+        "## Pass Rate Progression\n",
+        "| Iteration | Passed | Failed | Rate | Net Score |",
+        "|-----------|--------|--------|------|-----------|"
+    ]
+    
+    best_iteration = 1
+    best_pass_rate = 0
+    
+    for i, hist in enumerate(iteration_history, 1):
+        pass_rate = hist['pass_rate'] * 100
+        net_score = hist['net_score'] if i > 1 else "-"
+        
+        summary_lines.append(f"| {i} | {hist['passed_count']} | {hist['failed_count']} | {pass_rate:.0f}% | {net_score} |")
+        
+        if hist['pass_rate'] > best_pass_rate:
+            best_pass_rate = hist['pass_rate']
+            best_iteration = i
+    
+    summary_lines.extend([
+        f"\n## Best Version\n",
+        f"**Iteration {best_iteration}** achieved highest pass rate ({best_pass_rate*100:.0f}%) with positive improvement.\n",
+        f"See `recommendation/` for optimized prompts."
+    ])
+    
+    (output_dir / "summary.md").write_text("\n".join(summary_lines))
+
+def generate_recommendation(iteration_history: list, output_dir: Path):
+    """Generate recommendation/ directory with best prompts and HTML report."""
+    if not iteration_history:
+        return
+    
+    # Find best iteration (highest pass rate)
+    best_idx = max(range(len(iteration_history)), key=lambda i: iteration_history[i]['pass_rate'])
+    best_iteration = best_idx + 1
+    best_hist = iteration_history[best_idx]
+    
+    rec_dir = output_dir / "recommendation"
+    rec_dir.mkdir(exist_ok=True)
+    
+    # Copy best prompts
+    best_prompts_dir = output_dir / f"iteration_{best_iteration}" / "prompts"
+    if best_prompts_dir.exists():
+        for prompt_file in ["main.md", "advanced.md", "dictionary.md"]:
+            src = best_prompts_dir / prompt_file
+            dst = rec_dir / f"best_{prompt_file}"
+            if src.exists():
+                dst.write_text(src.read_text())
+    
+    # Generate rationale.md
+    rationale = [
+        "# Recommendation Rationale\n",
+        f"**Best Iteration:** {best_iteration}",
+        f"**Pass Rate:** {best_hist['pass_rate']*100:.0f}%",
+        f"**Tests Passed:** {best_hist['passed_count']}/{best_hist['passed_count'] + best_hist['failed_count']}",
+        f"**Net Score:** {best_hist['net_score']}\n",
+        "## Why This Version\n",
+        f"Iteration {best_iteration} achieved the highest pass rate of {best_hist['pass_rate']*100:.0f}% ",
+        f"with {best_hist['passed_count']} tests passing. This represents the optimal balance ",
+        f"between fixing failures and maintaining existing functionality."
+    ]
+    (rec_dir / "rationale.md").write_text("\n".join(rationale))
+    
+    # Generate report.html
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head>
+    <title>Prompt Evaluation Report</title>
+    <style>
+        body {{ font-family: Arial, sans-serif; margin: 40px; }}
+        table {{ border-collapse: collapse; width: 100%; margin: 20px 0; }}
+        th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+        th {{ background-color: #f2f2f2; }}
+        .code {{ background-color: #f5f5f5; padding: 10px; border-radius: 4px; }}
+        .pass {{ color: green; }}
+        .fail {{ color: red; }}
+    </style>
+</head>
+<body>
+    <h1>Prompt Evaluation Report</h1>
+    
+    <h2>Summary</h2>
+    <p><strong>Date:</strong> {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
+    <p><strong>Total Iterations:</strong> {len(iteration_history)}</p>
+    <p><strong>Best Iteration:</strong> {best_iteration} ({best_hist['pass_rate']*100:.0f}% pass rate)</p>
+    
+    <h2>Pass Rate Progression</h2>
+    <table>
+        <tr><th>Iteration</th><th>Passed</th><th>Failed</th><th>Rate</th><th>Net Score</th></tr>"""
+    
+    for i, hist in enumerate(iteration_history, 1):
+        net_score = hist['net_score'] if i > 1 else "-"
+        html_content += f"""
+        <tr>
+            <td>{i}</td>
+            <td class="pass">{hist['passed_count']}</td>
+            <td class="fail">{hist['failed_count']}</td>
+            <td>{hist['pass_rate']*100:.0f}%</td>
+            <td>{net_score}</td>
+        </tr>"""
+    
+    html_content += """
+    </table>
+    
+    <h2>Best Prompts</h2>"""
+    
+    # Add best prompts to HTML
+    for prompt_name in ["main", "advanced", "dictionary"]:
+        prompt_file = rec_dir / f"best_{prompt_name}.md"
+        if prompt_file.exists():
+            prompt_content = prompt_file.read_text()
+            html_content += f"""
+    <h3>{prompt_name.title()} Prompt</h3>
+    <div class="code"><pre>{prompt_content}</pre></div>"""
+    
+    html_content += """
+</body>
+</html>"""
+    
+    (rec_dir / "report.html").write_text(html_content)
+
 def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str, 
                       max_iterations: int, no_iterate: bool, skip_analysis: bool, verbose: bool) -> int:
     """Run the main iteration loop with prompt synthesis."""
@@ -423,6 +554,7 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
     }
     
     prev_results = None
+    iteration_history = []
     
     for iteration in range(1, max_iterations + 1):
         console.print(f"\n[bold cyan]Iteration {iteration}[/bold cyan]")
@@ -450,9 +582,6 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
         
         # Save results
         save_results(results, output_dir, iteration, current_prompts)
-        
-        # Check stopping conditions
-        failures = [r for r in results if not r.passed]
         
         # Calculate net score if not first iteration
         net_score = 0
@@ -485,20 +614,41 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
             if newly_failing:
                 console.print(f"[red]Newly failing:[/red] {', '.join(newly_failing)}")
         
+        # Track iteration history
+        passed_count = len([r for r in results if r.passed])
+        failed_count = len([r for r in results if not r.passed])
+        pass_rate = passed_count / len(results) if results else 0
+        
+        iteration_history.append({
+            'iteration': iteration,
+            'passed_count': passed_count,
+            'failed_count': failed_count,
+            'pass_rate': pass_rate,
+            'net_score': net_score,
+            'prompts': current_prompts.copy()
+        })
+        
         # Check stopping conditions
+        failures = [r for r in results if not r.passed]
+        stop_reason = ""
+        
         if not failures:
+            stop_reason = "All tests pass (success)"
             console.print(f"\n[green]✅ All tests pass! Stopped at iteration {iteration}[/green]")
             break
         
         if no_iterate:
+            stop_reason = "Single iteration mode"
             console.print(f"\n[yellow]Single iteration mode - stopping[/yellow]")
             break
         
         if iteration >= max_iterations:
+            stop_reason = f"Max iterations ({max_iterations}) reached"
             console.print(f"\n[yellow]Max iterations ({max_iterations}) reached[/yellow]")
             break
         
         if prev_results and net_score <= 0:
+            stop_reason = f"No improvement (net score: {net_score})"
             console.print(f"\n[yellow]No improvement (net score: {net_score}) - stopping[/yellow]")
             break
         
@@ -541,7 +691,13 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
         
         prev_results = results
     
+    # Generate summary and recommendations
+    generate_summary(iteration_history, output_dir, stop_reason)
+    generate_recommendation(iteration_history, output_dir)
+    
     console.print(f"\n[green]Results saved to {output_dir}/[/green]")
+    console.print(f"[green]Summary: {output_dir}/summary.md[/green]")
+    console.print(f"[green]Recommendations: {output_dir}/recommendation/[/green]")
     return 0
 
 def print_summary(results: List[TestResult]):
