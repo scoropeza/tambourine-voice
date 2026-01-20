@@ -2,6 +2,7 @@
 """Core test runner for prompt evaluation test bed (Mode A - LLM only)."""
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -355,6 +356,49 @@ Output only the new prompt section, no explanations."""
     
     return new_prompts
 
+def generate_diffs(old_prompts: dict, new_prompts: dict) -> dict:
+    """Generate diffs between prompt versions."""
+    diffs = {}
+    
+    for section in ["main", "advanced", "dictionary"]:
+        old_text = old_prompts.get(section, "")
+        new_text = new_prompts.get(section, "")
+        
+        if old_text == new_text:
+            continue
+            
+        # Generate unified diff for terminal
+        diff_lines = list(difflib.unified_diff(
+            old_text.splitlines(keepends=True),
+            new_text.splitlines(keepends=True),
+            fromfile=f"{section}_old.md",
+            tofile=f"{section}_new.md",
+            lineterm=""
+        ))
+        
+        # Generate HTML diff
+        html_diff = difflib.HtmlDiff()
+        html_content = html_diff.make_file(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            f"{section} (old)",
+            f"{section} (new)"
+        )
+        
+        # Count changes for summary
+        added_lines = sum(1 for line in diff_lines if line.startswith('+') and not line.startswith('+++'))
+        removed_lines = sum(1 for line in diff_lines if line.startswith('-') and not line.startswith('---'))
+        
+        diffs[section] = {
+            "unified_diff": "".join(diff_lines),
+            "html_diff": html_content,
+            "added_lines": added_lines,
+            "removed_lines": removed_lines,
+            "has_changes": bool(diff_lines)
+        }
+    
+    return diffs
+
 def calculate_net_score(prev_results: List[TestResult], curr_results: List[TestResult]) -> tuple[int, list, list]:
     """Calculate net improvement score between iterations."""
     if not prev_results:
@@ -463,6 +507,32 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
         new_prompts = synthesize_prompts(results, region)
         
         if new_prompts:
+            # Generate diffs
+            diffs = generate_diffs(current_prompts, new_prompts)
+            
+            # Save diffs to current iteration
+            diffs_dir = output_dir / f"iteration_{iteration}" / "diffs"
+            diffs_dir.mkdir(exist_ok=True)
+            
+            summary_lines = []
+            for section, diff_data in diffs.items():
+                if diff_data["has_changes"]:
+                    # Save HTML diff
+                    (diffs_dir / f"{section}.html").write_text(diff_data["html_diff"])
+                    
+                    # Print terminal diff summary
+                    console.print(f"\n[cyan]{section} prompt changes:[/cyan]")
+                    console.print(f"[green]+{diff_data['added_lines']} lines[/green] [red]-{diff_data['removed_lines']} lines[/red]")
+                    
+                    # Add to summary
+                    summary_lines.append(f"- **{section}**: +{diff_data['added_lines']} lines, -{diff_data['removed_lines']} lines")
+            
+            # Save summary
+            if summary_lines:
+                summary_content = f"# Prompt Changes\n\n" + "\n".join(summary_lines)
+                (diffs_dir / "summary.md").write_text(summary_content)
+            
+            # Update current prompts
             for section, new_prompt in new_prompts.items():
                 current_prompts[section] = new_prompt
                 console.print(f"Updated {section} prompt")
