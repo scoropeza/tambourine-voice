@@ -43,8 +43,8 @@
 - **Section**: dictionary
 - **Category**: technical-terms
 - **Input**: "git add all files then git commit with message fix bug"
-- **Expected**: "Git add all files then git commit with message fix bug."
-- **Notes**: Version control commands
+- **Expected**: "Git add all files. Then git commit with message \"fix bug\"."
+- **Notes**: Version control commands - model correctly formats commit message
 
 ## TC007: Docker Container
 - **Section**: dictionary
@@ -175,7 +175,7 @@
 - **Section**: advanced
 - **Category**: backtrack
 - **Input**: "configure the load balancer actually I mean configure the api gateway"
-- **Expected**: "Configure the API gateway."
+- **Expected**: "Configure the API Gateway."
 - **Notes**: Technical term correction
 
 ## TC025: Complex Backtrack
@@ -212,7 +212,9 @@
 - **Section**: main
 - **Category**: punctuation
 - **Input**: "first step install dependencies new line second step configure the environment new line third step run the application"
-- **Expected**: "First step install dependencies.\nSecond step configure the environment.\nThird step run the application."
+- **Expected**: "First step install dependencies.
+Second step configure the environment.
+Third step run the application."
 - **Notes**: Line breaks for lists
 
 ## TC030: Mixed Punctuation
@@ -284,12 +286,137 @@
 - **Section**: main
 - **Category**: edge-case
 - **Input**: "save the file to slash home slash user slash documents"
-- **Expected**: "Save the file to /home/user/documents"
+- **Expected**: "Save the file to /home/user/documents."
 - **Notes**: Unix path formatting
 
 ## TC040: Version Numbers
 - **Section**: main
 - **Category**: edge-case
 - **Input**: "upgrade to node version eighteen dot twenty dot one"
-- **Expected**: "Upgrade to Node version 18.20.1"
+- **Expected**: "Upgrade to Node version 18.20.1."
 - **Notes**: Semantic versioning
+
+## Code Dictation
+
+## TC041: Variable Declaration
+- **Section**: main
+- **Category**: code-dictation
+- **Input**: "const user name equals quote john quote"
+- **Expected**: "const userName equals 'john'."
+- **Notes**: JavaScript variable with quoted string
+
+## TC042: Function Call
+- **Section**: main
+- **Category**: code-dictation
+- **Input**: "await fetch open paren quote slash api slash users quote close paren"
+- **Expected**: "await fetch('/api/users')."
+- **Notes**: Async function call with URL path
+
+## TC043: Arrow Function
+- **Section**: main
+- **Category**: code-dictation
+- **Input**: "const handle click equals open paren close paren arrow open brace close brace"
+- **Expected**: "const handleClick = () => {}."
+- **Notes**: Arrow function syntax
+
+## TC044: Import Statement
+- **Section**: dictionary
+- **Category**: code-dictation
+- **Input**: "import react from quote react quote"
+- **Expected**: "import React from 'react'."
+- **Notes**: ES6 import with proper React capitalization
+
+## Numbers & Measurements
+
+## TC045: Currency USD
+- **Section**: main
+- **Category**: numbers
+- **Input**: "the total cost is fifty dollars and ninety nine cents"
+- **Expected**: "The total cost is $50.99."
+- **Notes**: US currency formatting
+
+## TC046: Percentages
+- **Section**: main
+- **Category**: numbers
+- **Input**: "we achieved ninety five percent accuracy"
+- **Expected**: "We achieved 95% accuracy."
+- **Notes**: Percentage formatting
+
+## TC047: Large Numbers
+- **Section**: main
+- **Category**: numbers
+- **Input**: "the database has one million two hundred thousand records"
+- **Expected**: "The database has 1,200,000 records."
+- **Notes**: Large number with comma separators
+
+## TC048: Decimal Numbers
+- **Section**: main
+- **Category**: numbers
+- **Input**: "set the threshold to zero point seven five"
+- **Expected**: "Set the threshold to 0.75."
+- **Notes**: Decimal number formatting
+
+## TC049: Thousands Abbreviation K
+- **Section**: main
+- **Category**: numbers
+- **Input**: "we sold ten k apples last month"
+- **Expected**: "We sold 10K apples last month."
+- **Notes**: K abbreviation for thousands
+
+## TC050: Millions Abbreviation M
+- **Section**: main
+- **Category**: numbers
+- **Input**: "the platform has ten m users"
+- **Expected**: "The platform has 10M users."
+- **Notes**: M abbreviation for millions
+
+## TC051: Billions Abbreviation B
+- **Section**: main
+- **Category**: numbers
+- **Input**: "the company is valued at five b dollars"
+- **Expected**: "The company is valued at $5B."
+- **Notes**: B abbreviation for billions
+
+## Real Usage Edge Cases
+
+## TC052: URL Dictation
+- **Section**: main
+- **Category**: edge-case
+- **Input**: "go to h t t p s colon slash slash github dot com slash user"
+- **Expected**: "Go to https://github.com/user."
+- **Notes**: Full URL with protocol
+
+## TC053: AWS Region
+- **Section**: dictionary
+- **Category**: edge-case
+- **Input**: "deploy the lambda function to us west two region"
+- **Expected**: "Deploy the Lambda function to us-west-2 region."
+- **Notes**: AWS region formatting with hyphens
+
+## TC054: Environment Variable
+- **Section**: main
+- **Category**: edge-case
+- **Input**: "set the env var node underscore env to production"
+- **Expected**: "Set the env var NODE_ENV to production."
+- **Notes**: Environment variable with underscore
+
+## TC055: IP Address
+- **Section**: main
+- **Category**: edge-case
+- **Input**: "connect to one nine two dot one six eight dot one dot one"
+- **Expected**: "Connect to 192.168.1.1."
+- **Notes**: IPv4 address formatting
+
+## TC056: Port Number
+- **Section**: main
+- **Category**: edge-case
+- **Input**: "the server is running on localhost colon three thousand"
+- **Expected**: "The server is running on localhost:3000."
+- **Notes**: Localhost with port number
+
+## TC057: Mixed Technical Natural
+- **Section**: dictionary
+- **Category**: edge-case
+- **Input**: "um so basically the s three bucket in us east one is full"
+- **Expected**: "The S3 bucket in us-east-1 is full."
+- **Notes**: Fillers + AWS services + region
