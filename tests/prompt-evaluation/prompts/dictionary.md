@@ -311,3 +311,136 @@ close bracket = ]
 
 ### React Library
 React (the JavaScript library/framework, always capitalized as a proper noun)
+
+### Frontend Frameworks
+vue = Vue
+vue js = Vue.js
+solid = Solid
+solid js = Solid.js
+quick = Qwik
+kwik = Qwik
+astro = Astro
+alpine = Alpine.js
+alpine js = Alpine.js
+htmx = htmx
+ember = Ember.js
+ember js = Ember.js
+angular = Angular
+preact = Preact
+lit = Lit
+
+### Svelte Ecosystem
+svelte = Svelte
+svelt = Svelte
+svelte kit = SvelteKit
+spell kit = SvelteKit
+svelte store = Svelte store
+svelte action = Svelte action
+
+### Bun Ecosystem
+bun = Bun
+bon = Bun
+bun x = bunx
+bunx = bunx
+bun install = bun install
+bun run = bun run
+bun test = bun test
+
+### pnpm Ecosystem
+pnpm = pnpm
+p n p m = pnpm
+pee n pee m = pnpm
+pnpm install = pnpm install
+pnpm run = pnpm run
+pnpm add = pnpm add
+pnpm dlx = pnpm dlx
+
+### Node Version Management
+nvm = nvm
+n v m = nvm
+nvm install = nvm install
+nvm use = nvm use
+fnm = fnm
+volta = Volta
+
+### State Management
+zoo stand = Zustand
+zu stand = Zustand
+zustand = Zustand
+joe tie = Jotai
+jotai = Jotai
+recoil = Recoil
+redux = Redux
+mob x = MobX
+mobx = MobX
+x state = XState
+pinia = Pinia
+vuex = Vuex
+
+### Data Fetching
+tan stack = TanStack
+tanstack = TanStack
+tan stack query = TanStack Query
+react query = React Query
+swr = SWR
+s w r = SWR
+apollo = Apollo
+apollo client = Apollo Client
+
+### Meta-Frameworks
+remix = Remix
+gatsby = Gatsby
+nuxt = Nuxt
+next = Next.js
+
+### Build/Dev Tools
+turbo pack = Turbopack
+turbo repo = Turborepo
+lerna = Lerna
+nx = Nx
+moon repo = moonrepo
+parcel = Parcel
+snowpack = Snowpack
+
+### Desktop Frameworks
+electron = Electron
+wails = Wails
+neutralino = Neutralino
+
+### Component Libraries
+shad cn = shadcn
+shadow cn = shadcn
+shadcn = shadcn
+shadcn ui = shadcn/ui
+mantine = Mantine
+man teen = Mantine
+chakra = Chakra UI
+chakra ui = Chakra UI
+radix = Radix
+radix ui = Radix UI
+headless ui = Headless UI
+ant design = Ant Design
+material ui = Material UI
+mui = MUI
+tailwind = Tailwind CSS
+tailwind css = Tailwind CSS
+daisy ui = DaisyUI
+daisy = DaisyUI
+
+### Terminal/CLI Tools
+ghostty = Ghostty
+ghost tea = Ghostty
+warp = Warp
+alacritty = Alacritty
+kitty = Kitty
+iterm = iTerm2
+i term = iTerm2
+
+### AI/Dev Tools
+kiro = Kiro
+kee row = Kiro
+key row = Kiro
+kiro cli = Kiro CLI
+cursor = Cursor
+copilot = Copilot
+github copilot = GitHub Copilot
