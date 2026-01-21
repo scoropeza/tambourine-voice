@@ -5,17 +5,36 @@ Automated testing and optimization for dictation formatting prompts.
 ## Quick Start
 
 ```bash
-cd tests/prompt-evaluation
+cd server  # Run from server directory
 
 # Run with defaults (5 iterations, LLM mode)
-python run_tests.py
+uv run python ../tests/prompt-evaluation/run_tests.py
 
-# Single iteration, no optimization
-python run_tests.py --no-iterate
+# Limit test cases for quick iteration
+uv run python ../tests/prompt-evaluation/run_tests.py --limit 10 --verbose
 
-# Custom settings
-python run_tests.py --max-iterations 10 --mode pipeline --provider bedrock
+# Test full pipeline (uses server's configured LLM)
+uv run python ../tests/prompt-evaluation/run_tests.py --mode pipeline --limit 5
 ```
+
+## Custom Starting Prompts
+
+Instead of using the hardcoded defaults, you can provide your own prompts:
+
+```bash
+# Interactive mode - paste prompts when prompted (blank line to finish each)
+uv run python ../tests/prompt-evaluation/run_tests.py --interactive
+
+# Load from a directory containing main.md, advanced.md, dictionary.md
+uv run python ../tests/prompt-evaluation/run_tests.py --prompts-dir ./my-prompts/
+
+# Auto-detect: if tests/prompt-evaluation/prompts/ exists, it's used automatically
+mkdir -p ../tests/prompt-evaluation/prompts
+# Add main.md, advanced.md, dictionary.md files
+uv run python ../tests/prompt-evaluation/run_tests.py
+```
+
+Priority order: `--interactive` > `--prompts-dir` > auto-detect `prompts/` > defaults
 
 ## What It Does
 
