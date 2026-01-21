@@ -44,13 +44,21 @@ The dictation formatter uses three prompt sections:
                           ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ 3. ANALYZE FAILURES                                         │
-│    Group by section → explain each → recommend fix          │
+│    Group by fix_section → explain each → recommend fix      │
+│    Note: fix_section may differ from test's section         │
 └─────────────────────────┬───────────────────────────────────┘
                           │
                           ▼
 ┌─────────────────────────────────────────────────────────────┐
-│ 4. SYNTHESIZE NEW PROMPTS                                   │
-│    Per section: current + fixes → optimized prompt          │
+│ 4. RESOLVE CONFLICTS (per section)                          │
+│    Detect contradictory rules → merge or discard            │
+│    Prevents oscillation from conflicting fixes              │
+└─────────────────────────┬───────────────────────────────────┘
+                          │
+                          ▼
+┌─────────────────────────────────────────────────────────────┐
+│ 5. SYNTHESIZE NEW PROMPTS                                   │
+│    Per section: current + resolved fixes → optimized prompt │
 │    Generate diffs (terminal + HTML)                         │
 └─────────────────────────┬───────────────────────────────────┘
                           │
@@ -254,12 +262,21 @@ When a test fails, the system calls Claude Opus 4.5 to analyze the failure and r
 ```json
 {
   "reason": "The dictionary lacks an entry for 'EC2'. The phonetic input 'easy two' was interpreted literally.",
-  "section": "dictionary",
+  "fix_section": "dictionary",
   "fix_type": "add_entry",
   "fix_description": "Add phonetic mapping for EC2 to the dictionary entries",
   "fix_content": "easy two = EC2"
 }
 ```
+
+### Fix Section Routing
+
+The `fix_section` field indicates where the fix should be applied, which may differ from the test case's assigned section. For example:
+- Test case section: `dictionary` (testing technical terms)
+- Actual issue: Model generates code instead of formatting
+- Fix section: `main` (instruction-following rules)
+
+This allows the analyzer to route fixes to the correct prompt section regardless of test categorization.
 
 ### Fix Types
 
@@ -268,6 +285,55 @@ When a test fails, the system calls Claude Opus 4.5 to analyze the failure and r
 | `add_entry` | Add new entry to dictionary |
 | `modify_rule` | Change existing rule in main/advanced |
 | `add_rule` | Add new rule to main/advanced |
+
+---
+
+## Conflict Resolution
+
+Before synthesis, the system detects and resolves conflicting fixes to prevent oscillation.
+
+### Why Conflict Resolution?
+
+Without it, contradictory fixes cause test oscillation:
+- Fix A: "Always add terminal punctuation"
+- Fix B: "Don't add punctuation unless dictated"
+- Result: Both rules added → LLM confused → fixes break other tests
+
+### Resolution Process
+
+```json
+// Input: Multiple fixes for same section
+{
+  "fixes": [
+    "Always add terminal punctuation to sentences",
+    "Don't add punctuation unless explicitly dictated",
+    "Add period at end of statements"
+  ]
+}
+
+// Output: Resolved, non-conflicting fixes
+{
+  "has_conflicts": true,
+  "analysis": "Fixes 1, 2, and 3 conflict on punctuation handling",
+  "resolved_fixes": [
+    {
+      "fix_description": "Merged punctuation rule",
+      "fix_content": "Add terminal punctuation to complete sentences unless the content is a version number, code snippet, or partial phrase.",
+      "source_fixes": [1, 2, 3]
+    }
+  ],
+  "discarded": [
+    {"fix_number": 2, "reason": "Too restrictive, conflicts with majority of test expectations"}
+  ]
+}
+```
+
+### Resolution Guidelines
+
+1. **Merge conflicting rules** into more nuanced versions that handle both cases
+2. **Prefer specific over general** (e.g., "add period except for X" over "always add period")
+3. **Majority wins** - if 8 fixes agree and 1 conflicts, discard the outlier
+4. **Keep non-conflicting fixes** as-is
 
 ---
 

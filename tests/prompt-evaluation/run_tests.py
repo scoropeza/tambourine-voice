@@ -344,6 +344,87 @@ def save_results(results: List[TestResult], output_dir: Path, iteration: int, pr
         
         (iter_dir / "failures.md").write_text("\n".join(failures_md))
 
+def resolve_conflicts(analyses: list, section: str, region: str) -> list:
+    """Resolve conflicting fixes before synthesis using Claude Opus."""
+    if len(analyses) <= 1:
+        return analyses  # No conflicts possible with 0-1 fixes
+    
+    fixes_text = "\n".join([
+        f"{i+1}. [{analysis.get('fix_type', 'unknown')}] {analysis.get('fix_description', 'N/A')}: {analysis.get('fix_content', 'N/A')}"
+        for i, analysis in enumerate(analyses)
+    ])
+    
+    resolution_prompt = f"""You are analyzing proposed fixes for a dictation formatting prompt to identify and resolve conflicts.
+
+**Section:** {section}
+
+**Proposed fixes:**
+{fixes_text}
+
+Analyze these fixes for conflicts. Conflicts include:
+- Contradictory rules (e.g., "always add X" vs "never add X")
+- Overlapping scope with different behaviors
+- Rules that would cause oscillation (fixing one test breaks another)
+
+Respond with ONLY valid JSON:
+{{
+  "has_conflicts": true/false,
+  "analysis": "Brief explanation of conflicts found (or 'No conflicts' if none)",
+  "resolved_fixes": [
+    {{
+      "fix_description": "Merged/reconciled description",
+      "fix_content": "The actual rule text to add",
+      "source_fixes": [1, 2, 3]  // Which original fixes this combines
+    }}
+  ],
+  "discarded": [
+    {{
+      "fix_number": 2,
+      "reason": "Why this fix was discarded"
+    }}
+  ]
+}}
+
+Guidelines:
+- If fixes conflict, merge them into a more nuanced rule that handles both cases
+- Prefer specific rules over general ones (e.g., "add period except for version numbers" over "always add period")
+- If majority of fixes agree, discard the outlier
+- Keep all non-conflicting fixes as-is"""
+
+    try:
+        response, _ = call_claude_opus(
+            "You are an expert at analyzing rule conflicts and creating reconciled, non-contradictory rule sets. Respond only with valid JSON.",
+            resolution_prompt,
+            region
+        )
+        
+        # Parse JSON from response
+        json_match = re.search(r'\{.*\}', response, re.DOTALL)
+        if json_match:
+            result = json.loads(json_match.group())
+            
+            if result.get("has_conflicts"):
+                console.print(f"[yellow]  Conflicts detected in {section}: {result.get('analysis', 'N/A')}[/yellow]")
+                if result.get("discarded"):
+                    for d in result["discarded"]:
+                        console.print(f"[dim]    Discarded fix {d.get('fix_number')}: {d.get('reason')}[/dim]")
+            
+            # Convert resolved fixes back to analysis format
+            resolved = []
+            for fix in result.get("resolved_fixes", []):
+                resolved.append({
+                    "fix_description": fix.get("fix_description", ""),
+                    "fix_content": fix.get("fix_content", ""),
+                    "fix_type": "merged" if len(fix.get("source_fixes", [])) > 1 else "add_rule"
+                })
+            return resolved if resolved else analyses
+        
+        return analyses  # Fallback to original if parsing fails
+    except Exception as e:
+        console.print(f"[red]Error resolving conflicts for {section}: {e}[/red]")
+        return analyses  # Fallback to original on error
+
+
 def synthesize_prompts(results: List[TestResult], current_prompts: dict, region: str) -> dict:
     """Synthesize new prompts based on failure analyses."""
     failures = [r for r in results if not r.passed and r.analysis]
@@ -362,6 +443,12 @@ def synthesize_prompts(results: List[TestResult], current_prompts: dict, region:
     
     for section, analyses in sections.items():
         current_prompt = current_prompts.get(section, "")
+        
+        # Resolve conflicts before synthesis
+        if len(analyses) > 1:
+            console.print(f"[dim]  Checking {len(analyses)} fixes for {section} section for conflicts...[/dim]")
+            analyses = resolve_conflicts(analyses, section, region)
+            console.print(f"[dim]  Resolved to {len(analyses)} fixes[/dim]")
         
         # Build synthesis prompt
         fixes_text = "\n".join([
