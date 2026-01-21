@@ -2648,6 +2648,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "rich" },
     { name = "ruff" },
     { name = "ty" },
     { name = "yamllint" },
@@ -2667,6 +2668,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=9.0.2" },
+    { name = "rich", specifier = ">=14.2.0" },
     { name = "ruff", specifier = ">=0.14.11" },
     { name = "ty", specifier = ">=0.0.12" },
     { name = "yamllint", specifier = ">=1.38.0" },
