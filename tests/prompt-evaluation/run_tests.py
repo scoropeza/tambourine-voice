@@ -6,6 +6,7 @@ import difflib
 import json
 import os
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -188,35 +189,29 @@ def call_claude_opus(prompt: str, user_input: str, region: str = "us-west-2") ->
 
 def analyze_failure(test_case: TestCase, actual_output: str, region: str) -> dict:
     """Analyze why a test failed using Claude Opus. Returns structured JSON."""
-    section_prompts = {
-        "main": MAIN_PROMPT_DEFAULT,
-        "advanced": ADVANCED_PROMPT_DEFAULT,
-        "dictionary": DICTIONARY_PROMPT_DEFAULT
-    }
-    
-    current_section = section_prompts.get(test_case.section, "")
-    
     analysis_prompt = f"""A dictation formatting test failed.
 
 **Test ID:** {test_case.id}
-**Section:** {test_case.section}
+**Test Section:** {test_case.section}
 **Category:** {test_case.category}
 
 **Input:** "{test_case.input}"
 **Expected:** "{test_case.expected}"
 **Actual:** "{actual_output}"
 
-**Current prompt section ({test_case.section}):**
-{current_section}
+**Available prompt sections:**
+- main: Core formatting rules (filler removal, punctuation, capitalization, instruction-following)
+- advanced: Backtrack corrections ("scratch that", "actually"), list formatting
+- dictionary: Technical terms, proper nouns, phonetic mappings
 
-Analyze why this test failed and provide a fix.
+Analyze why this test failed. IMPORTANT: The fix may belong in a DIFFERENT section than the test's assigned section. For example, if the model generates unwanted code/explanations, that's a "main" instruction issue, not a dictionary issue.
 
 Respond with ONLY valid JSON in this exact format:
 {{
   "reason": "Brief explanation of why the test failed",
-  "section": "{test_case.section}",
+  "fix_section": "main|advanced|dictionary (which section should be fixed - may differ from test section)",
   "fix_type": "add_entry|modify_rule|add_rule",
-  "fix_description": "Human-readable description of what to change in the {test_case.section} prompt",
+  "fix_description": "Human-readable description of what to change",
   "fix_content": "The exact text to add or modify"
 }}"""
     
@@ -225,10 +220,16 @@ Respond with ONLY valid JSON in this exact format:
         # Parse JSON from response
         json_match = re.search(r'\{[^{}]*\}', response, re.DOTALL)
         if json_match:
-            return json.loads(json_match.group())
-        return {"reason": response, "section": test_case.section, "fix_type": "unknown", "fix_description": "", "fix_content": ""}
+            result = json.loads(json_match.group())
+            # Normalize fix_section field (handle old "section" key for compatibility)
+            if "fix_section" not in result and "section" in result:
+                result["fix_section"] = result["section"]
+            elif "fix_section" not in result:
+                result["fix_section"] = test_case.section
+            return result
+        return {"reason": response, "fix_section": test_case.section, "fix_type": "unknown", "fix_description": "", "fix_content": ""}
     except Exception as e:
-        return {"reason": f"Analysis failed: {e}", "section": test_case.section, "fix_type": "error", "fix_description": "", "fix_content": ""}
+        return {"reason": f"Analysis failed: {e}", "fix_section": test_case.section, "fix_type": "error", "fix_description": "", "fix_content": ""}
 
 def run_failure_analysis(results: List[TestResult], region: str, skip_analysis: bool = False) -> List[TestResult]:
     """Run failure analysis on failed tests."""
@@ -343,29 +344,24 @@ def save_results(results: List[TestResult], output_dir: Path, iteration: int, pr
         
         (iter_dir / "failures.md").write_text("\n".join(failures_md))
 
-def synthesize_prompts(results: List[TestResult], region: str) -> dict:
+def synthesize_prompts(results: List[TestResult], current_prompts: dict, region: str) -> dict:
     """Synthesize new prompts based on failure analyses."""
     failures = [r for r in results if not r.passed and r.analysis]
     if not failures:
         return {}
     
-    # Group failures by section
+    # Group failures by fix_section (where the fix should go, not test's section)
     sections = {}
     for result in failures:
-        section = result.analysis.get("section", "main")
-        if section not in sections:
-            sections[section] = []
-        sections[section].append(result.analysis)
+        fix_section = result.analysis.get("fix_section", "main")
+        if fix_section not in sections:
+            sections[fix_section] = []
+        sections[fix_section].append(result.analysis)
     
     new_prompts = {}
-    section_prompts = {
-        "main": MAIN_PROMPT_DEFAULT,
-        "advanced": ADVANCED_PROMPT_DEFAULT,
-        "dictionary": DICTIONARY_PROMPT_DEFAULT
-    }
     
     for section, analyses in sections.items():
-        current_prompt = section_prompts.get(section, "")
+        current_prompt = current_prompts.get(section, "")
         
         # Build synthesis prompt
         fixes_text = "\n".join([
@@ -373,25 +369,37 @@ def synthesize_prompts(results: List[TestResult], region: str) -> dict:
             for i, analysis in enumerate(analyses)
         ])
         
-        synthesis_prompt = f"""You are optimizing a dictation formatting prompt.
+        # Count lines in original for validation hint
+        original_line_count = len(current_prompt.splitlines())
+        
+        synthesis_prompt = f"""You are updating a dictation formatting prompt with specific fixes.
 
 **Section:** {section}
-**Current prompt:**
-{current_prompt}
 
-**Failures and recommended fixes:**
+**Current prompt ({original_line_count} lines - your output should be similar length or longer):**
+```
+{current_prompt}
+```
+
+**Fixes to apply:**
 {fixes_text}
 
-Generate an improved version of this prompt section that:
-1. Incorporates all the recommended fixes
-2. Maintains the existing structure and rules
-3. Does not remove any existing functionality
+CRITICAL INSTRUCTIONS:
+1. Copy the ENTIRE original prompt above EXACTLY as-is first
+2. Then ADD or MODIFY only the specific lines mentioned in the fixes
+3. DO NOT rewrite, rephrase, condense, or summarize ANY existing content
+4. DO NOT remove any lines unless a fix explicitly says to remove something
+5. Your output should have AT LEAST {original_line_count} lines (same as original)
+6. For dictionary sections: ADD new entries, don't replace the existing list
 
-Output only the new prompt section, no explanations."""
+If a fix says to add a rule, append it to the appropriate section.
+If a fix says to modify a rule, change only that specific rule.
+
+Output ONLY the complete updated prompt. No explanations, no markdown code blocks."""
         
         try:
             new_prompt, _ = call_claude_opus(
-                "You are an expert at optimizing dictation formatting prompts. Output only the improved prompt section.",
+                "You are a precise text editor. Your job is to make minimal, targeted changes to prompts. Never condense or summarize.",
                 synthesis_prompt,
                 region
             )
@@ -508,14 +516,29 @@ def generate_recommendation(iteration_history: list, output_dir: Path):
     rec_dir = output_dir / "recommendation"
     rec_dir.mkdir(exist_ok=True)
     
-    # Copy best prompts
+    # Load original prompts from iteration_0
+    original_prompts = {}
+    original_dir = output_dir / "iteration_0" / "prompts"
+    for section in ["main", "advanced", "dictionary"]:
+        src = original_dir / f"{section}.md"
+        if src.exists():
+            original_prompts[section] = src.read_text()
+    
+    # Copy best prompts and compute diffs
+    best_prompts = {}
     best_prompts_dir = output_dir / f"iteration_{best_iteration}" / "prompts"
     if best_prompts_dir.exists():
         for prompt_file in ["main.md", "advanced.md", "dictionary.md"]:
             src = best_prompts_dir / prompt_file
             dst = rec_dir / f"best_{prompt_file}"
             if src.exists():
-                dst.write_text(src.read_text())
+                content = src.read_text()
+                dst.write_text(content)
+                section = prompt_file.replace(".md", "")
+                best_prompts[section] = content
+    
+    # Generate diffs from original to best
+    diffs = generate_diffs(original_prompts, best_prompts)
     
     # Generate rationale.md
     rationale = [
@@ -541,9 +564,12 @@ def generate_recommendation(iteration_history: list, output_dir: Path):
         table {{ border-collapse: collapse; width: 100%; margin: 20px 0; }}
         th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
         th {{ background-color: #f2f2f2; }}
-        .code {{ background-color: #f5f5f5; padding: 10px; border-radius: 4px; }}
+        .code {{ background-color: #f5f5f5; padding: 10px; border-radius: 4px; white-space: pre-wrap; }}
         .pass {{ color: green; }}
         .fail {{ color: red; }}
+        .diff {{ font-family: monospace; background-color: #f8f8f8; padding: 10px; border-radius: 4px; white-space: pre; overflow-x: auto; }}
+        .diff-add {{ background-color: #e6ffec; color: #22863a; }}
+        .diff-del {{ background-color: #ffebe9; color: #cb2431; }}
     </style>
 </head>
 <body>
@@ -572,16 +598,44 @@ def generate_recommendation(iteration_history: list, output_dir: Path):
     html_content += """
     </table>
     
-    <h2>Best Prompts</h2>"""
+    <h2>Changes from Original Prompts</h2>"""
+    
+    # Add diffs to HTML
+    for section in ["main", "advanced", "dictionary"]:
+        if section in diffs and diffs[section]["has_changes"]:
+            diff_text = diffs[section]["unified_diff"]
+            # Color the diff lines
+            colored_lines = []
+            for line in diff_text.split('\n'):
+                if line.startswith('+') and not line.startswith('+++'):
+                    colored_lines.append(f'<span class="diff-add">{line}</span>')
+                elif line.startswith('-') and not line.startswith('---'):
+                    colored_lines.append(f'<span class="diff-del">{line}</span>')
+                else:
+                    colored_lines.append(line)
+            html_content += f"""
+    <h3>{section.title()} (+{diffs[section]['added_lines']}/-{diffs[section]['removed_lines']} lines)</h3>
+    <div class="diff">{chr(10).join(colored_lines)}</div>"""
+        else:
+            html_content += f"""
+    <h3>{section.title()}</h3>
+    <p><em>No changes</em></p>"""
+    
+    html_content += """
+    
+    <h2>Best Prompts (Full Text)</h2>
+    <p><em>Copy these to use in your application:</em></p>"""
     
     # Add best prompts to HTML
     for prompt_name in ["main", "advanced", "dictionary"]:
         prompt_file = rec_dir / f"best_{prompt_name}.md"
         if prompt_file.exists():
             prompt_content = prompt_file.read_text()
+            # Escape HTML
+            prompt_content = prompt_content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             html_content += f"""
     <h3>{prompt_name.title()} Prompt</h3>
-    <div class="code"><pre>{prompt_content}</pre></div>"""
+    <div class="code">{prompt_content}</div>"""
     
     html_content += """
 </body>
@@ -590,13 +644,16 @@ def generate_recommendation(iteration_history: list, output_dir: Path):
     (rec_dir / "report.html").write_text(html_content)
 
 def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str, 
-                      max_iterations: int, no_iterate: bool, skip_analysis: bool, verbose: bool, mode: str) -> int:
+                      max_iterations: int, no_iterate: bool, skip_analysis: bool, verbose: bool, mode: str, initial_prompts: dict[str, str]) -> int:
     """Run the main iteration loop with prompt synthesis."""
-    current_prompts = {
-        "main": MAIN_PROMPT_DEFAULT,
-        "advanced": ADVANCED_PROMPT_DEFAULT,
-        "dictionary": DICTIONARY_PROMPT_DEFAULT
-    }
+    current_prompts = initial_prompts.copy()
+    
+    # Save starting prompts to iteration_0
+    iter_0_dir = output_dir / "iteration_0" / "prompts"
+    iter_0_dir.mkdir(parents=True, exist_ok=True)
+    (iter_0_dir / "main.md").write_text(current_prompts["main"])
+    (iter_0_dir / "advanced.md").write_text(current_prompts["advanced"])
+    (iter_0_dir / "dictionary.md").write_text(current_prompts["dictionary"])
     
     prev_results = None
     iteration_history = []
@@ -699,7 +756,7 @@ def run_iteration_loop(test_cases: List[TestCase], output_dir: Path, region: str
         
         # Synthesize new prompts for next iteration
         console.print(f"\n[yellow]Synthesizing new prompts for iteration {iteration + 1}...[/yellow]")
-        new_prompts = synthesize_prompts(results, region)
+        new_prompts = synthesize_prompts(results, current_prompts, region)
         
         if new_prompts:
             # Generate diffs
@@ -789,6 +846,55 @@ def print_summary(results: List[TestResult]):
     console.print(f"Passed: {passed}/{total} ({pass_rate:.1f}%)")
     console.print(f"Average response time: {sum(r.response_time for r in results) / len(results):.2f}s")
 
+def prompt_for_input(section_name: str) -> str:
+    """Prompt user to paste a prompt interactively."""
+    console.print(f"[bold]Paste {section_name} prompt (blank line to finish):[/bold]")
+    lines = []
+    while True:
+        line = input()
+        if line.strip() == "":
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+def load_prompts(args) -> dict[str, str]:
+    """Load prompts based on CLI arguments with priority order."""
+    if args.interactive:
+        console.print(f"[dim]Loaded prompts from: interactive input[/dim]")
+        return {
+            "main": prompt_for_input("main"),
+            "advanced": prompt_for_input("advanced"),
+            "dictionary": prompt_for_input("dictionary")
+        }
+    
+    if args.prompts_dir:
+        prompts_dir = Path(args.prompts_dir)
+        console.print(f"[dim]Loaded prompts from: {prompts_dir}[/dim]")
+        return {
+            "main": (prompts_dir / "main.md").read_text() if (prompts_dir / "main.md").exists() else MAIN_PROMPT_DEFAULT,
+            "advanced": (prompts_dir / "advanced.md").read_text() if (prompts_dir / "advanced.md").exists() else ADVANCED_PROMPT_DEFAULT,
+            "dictionary": (prompts_dir / "dictionary.md").read_text() if (prompts_dir / "dictionary.md").exists() else DICTIONARY_PROMPT_DEFAULT
+        }
+    
+    # Auto-detect prompts directory
+    script_dir = Path(__file__).parent
+    auto_prompts_dir = script_dir / "prompts"
+    if auto_prompts_dir.exists():
+        console.print(f"[dim]Loaded prompts from: {auto_prompts_dir} (auto-detected)[/dim]")
+        return {
+            "main": (auto_prompts_dir / "main.md").read_text() if (auto_prompts_dir / "main.md").exists() else MAIN_PROMPT_DEFAULT,
+            "advanced": (auto_prompts_dir / "advanced.md").read_text() if (auto_prompts_dir / "advanced.md").exists() else ADVANCED_PROMPT_DEFAULT,
+            "dictionary": (auto_prompts_dir / "dictionary.md").read_text() if (auto_prompts_dir / "dictionary.md").exists() else DICTIONARY_PROMPT_DEFAULT
+        }
+    
+    # Use defaults
+    console.print(f"[dim]Loaded prompts from: defaults[/dim]")
+    return {
+        "main": MAIN_PROMPT_DEFAULT,
+        "advanced": ADVANCED_PROMPT_DEFAULT,
+        "dictionary": DICTIONARY_PROMPT_DEFAULT
+    }
+
 def main():
     parser = argparse.ArgumentParser(description="Run prompt evaluation tests")
     parser.add_argument("--mode", default="llm", choices=["llm", "pipeline"], 
@@ -805,8 +911,15 @@ def main():
                        help="Limit number of test cases to run (for testing)")
     parser.add_argument("--skip-analysis", action="store_true",
                        help="Skip failure analysis with Claude Opus (faster testing)")
+    parser.add_argument("--interactive", action="store_true",
+                       help="Prompts user to paste each prompt interactively")
+    parser.add_argument("--prompts-dir", type=str,
+                       help="Path to directory containing prompt files")
     
     args = parser.parse_args()
+    
+    # Load prompts early
+    initial_prompts = load_prompts(args)
     
     # Check pipeline mode availability
     if args.mode == "pipeline" and not PIPELINE_MODE_AVAILABLE:
@@ -818,6 +931,16 @@ def main():
     script_dir = Path(__file__).parent
     test_cases_file = script_dir / "test_cases.md"
     output_dir = script_dir / args.output_dir
+    
+    # Clean up previous results (keep .gitkeep)
+    if output_dir.exists():
+        for item in output_dir.iterdir():
+            if item.name != ".gitkeep":
+                if item.is_dir():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+        console.print(f"[dim]Cleaned previous results[/dim]")
     
     if not test_cases_file.exists():
         console.print(f"[red]Test cases file not found: {test_cases_file}[/red]")
@@ -852,7 +975,8 @@ def main():
         no_iterate=args.no_iterate,
         skip_analysis=args.skip_analysis,
         verbose=args.verbose,
-        mode=args.mode
+        mode=args.mode,
+        initial_prompts=initial_prompts
     )
 
 if __name__ == "__main__":
