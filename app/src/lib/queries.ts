@@ -4,18 +4,14 @@ import { useEffect, useRef } from "react";
 import {
 	type AvailableProvidersData,
 	type CleanupPromptSections,
+	type ConnectionState,
 	configAPI,
 	type HotkeyConfig,
+	type LLMProviderId,
+	type STTProviderId,
 	tauriAPI,
 	validateHotkeyNotDuplicate,
 } from "./tauri";
-
-type ConnectionState =
-	| "disconnected"
-	| "connecting"
-	| "idle"
-	| "recording"
-	| "processing";
 
 /**
  * Hook to refresh all server-side queries when connection is established.
@@ -28,15 +24,16 @@ export function useRefreshServerQueriesOnConnect(
 	const previousStateRef = useRef(connectionState);
 
 	useEffect(() => {
-		const wasDisconnected =
+		const wasPreviouslyDisconnected =
 			previousStateRef.current === "disconnected" ||
-			previousStateRef.current === "connecting";
-		const isNowConnected =
+			previousStateRef.current === "connecting" ||
+			previousStateRef.current === "reconnecting";
+		const isCurrentlyConnected =
 			connectionState === "idle" ||
 			connectionState === "recording" ||
 			connectionState === "processing";
 
-		if (wasDisconnected && isNowConnected) {
+		if (wasPreviouslyDisconnected && isCurrentlyConnected) {
 			// Invalidate server-side queries (static data that may have changed)
 			queryClient.invalidateQueries({ queryKey: ["availableProviders"] });
 			queryClient.invalidateQueries({ queryKey: ["defaultSections"] });
@@ -121,7 +118,6 @@ export function useUpdateSelectedMic() {
 		mutationFn: (micId: string | null) => tauriAPI.updateSelectedMic(micId),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["settings"] });
-			// Notify overlay window about settings change
 			tauriAPI.emitSettingsChanged();
 		},
 	});
@@ -328,7 +324,7 @@ export function useAvailableProviders() {
 export function useUpdateSTTProvider() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (provider: string | null) =>
+		mutationFn: (provider: STTProviderId) =>
 			tauriAPI.updateSTTProvider(provider),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -339,7 +335,7 @@ export function useUpdateSTTProvider() {
 export function useUpdateLLMProvider() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (provider: string | null) =>
+		mutationFn: (provider: LLMProviderId) =>
 			tauriAPI.updateLLMProvider(provider),
 		onSuccess: () => {
 			queryClient.invalidateQueries({ queryKey: ["settings"] });
