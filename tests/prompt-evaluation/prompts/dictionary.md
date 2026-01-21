@@ -93,6 +93,7 @@ fine tune = fine-tune
 fine tuning = fine-tuning
 fine tuned = fine-tuned
 api gateway = API gateway
+react = React
 
 ### Python Ecosystem
 uv, uv run, uv sync, uv pip, uv venv
@@ -168,6 +169,20 @@ L1 construct, L2 construct, L3 construct
 stack, nested stack, cross-stack reference
 IAM role, IAM policy, security group, subnet
 region, availability zone, AZ
+
+### AWS Region Codes
+us east one = us-east-1
+us east two = us-east-2
+us west one = us-west-1
+us west two = us-west-2
+eu west one = eu-west-1
+eu west two = eu-west-2
+eu west three = eu-west-3
+eu central one = eu-central-1
+ap northeast one = ap-northeast-1
+ap northeast two = ap-northeast-2
+ap southeast one = ap-southeast-1
+ap southeast two = ap-southeast-2
 
 ### Phonetic Corrections
 see dee kay = CDK
@@ -293,3 +308,6 @@ open brace = {
 close brace = }
 open bracket = [
 close bracket = ]
+
+### React Library
+React (the JavaScript library/framework, always capitalized as a proper noun)

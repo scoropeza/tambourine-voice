@@ -251,14 +251,14 @@ Third step run the application."
 - **Section**: main
 - **Category**: edge-case
 - **Input**: "so the function should um well it needs to validate the input and then"
-- **Expected**: "The function should validate the input and then"
-- **Notes**: Trailing incomplete sentence
+- **Expected**: "The function should validate the input and then."
+- **Notes**: Trailing incomplete sentence - still gets period
 
 ## TC035: Code Snippets
 - **Section**: main
 - **Category**: edge-case
 - **Input**: "import react from quote react quote and export default function"
-- **Expected**: "Import React from 'react' and export default function"
+- **Expected**: "Import React from 'react' and export default function."
 - **Notes**: Code with quoted strings
 
 ## TC036: Mixed Languages
@@ -302,29 +302,29 @@ Third step run the application."
 - **Section**: main
 - **Category**: code-dictation
 - **Input**: "const user name equals quote john quote"
-- **Expected**: "const userName equals 'john'."
-- **Notes**: JavaScript variable with quoted string
+- **Expected**: "const userName equals 'john'"
+- **Notes**: JavaScript variable with quoted string - no period for code
 
 ## TC042: Function Call
 - **Section**: main
 - **Category**: code-dictation
 - **Input**: "await fetch open paren quote slash api slash users quote close paren"
-- **Expected**: "await fetch('/api/users')."
-- **Notes**: Async function call with URL path
+- **Expected**: "await fetch('/api/users')"
+- **Notes**: Async function call with URL path - no period for code
 
 ## TC043: Arrow Function
 - **Section**: main
 - **Category**: code-dictation
 - **Input**: "const handle click equals open paren close paren arrow open brace close brace"
-- **Expected**: "const handleClick = () => {}."
-- **Notes**: Arrow function syntax
+- **Expected**: "const handleClick = () => {}"
+- **Notes**: Arrow function syntax - no period for code
 
 ## TC044: Import Statement
 - **Section**: dictionary
 - **Category**: code-dictation
 - **Input**: "import react from quote react quote"
-- **Expected**: "import React from 'react'."
-- **Notes**: ES6 import with proper React capitalization
+- **Expected**: "import React from 'react'"
+- **Notes**: ES6 import with proper React capitalization - no period for code
 
 ## Numbers & Measurements
 
