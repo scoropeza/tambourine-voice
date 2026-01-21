@@ -1,48 +1,67 @@
 # TODO
 
-## Testing the Prompt Evaluation System
+## Immediate Next Steps
 
-### Quick Smoke Tests
-- [ ] Run Mode A with 5 test cases: `uv run python ../tests/prompt-evaluation/run_tests.py --mode llm --limit 5 --verbose`
-- [ ] Run Mode B with 5 test cases: `uv run python ../tests/prompt-evaluation/run_tests.py --mode pipeline --limit 5 --verbose`
-- [ ] Verify both modes produce similar results
+### 1. Update Baseline Prompts from Best Iteration
+Copy iteration 3 prompts (67.5% pass rate) as new baseline:
+```bash
+cp tests/prompt-evaluation/results/iteration_3/prompts/*.md tests/prompt-evaluation/prompts/
+```
 
-### Full Test Run
-- [ ] Run all 40 test cases in Mode A: `uv run python ../tests/prompt-evaluation/run_tests.py --mode llm`
-- [ ] Run all 40 test cases in Mode B: `uv run python ../tests/prompt-evaluation/run_tests.py --mode pipeline`
-- [ ] Review pass rates and identify failing categories
+### 2. Review and Fix Conflicting Test Cases
+The following test cases have conflicting expectations that cause oscillation:
 
-### Iteration Loop Testing
-- [ ] Test with 2 iterations: `uv run python ../tests/prompt-evaluation/run_tests.py --max-iterations 2 --limit 10`
-- [ ] Verify prompt synthesis generates improved prompts
-- [ ] Check diffs are generated in `results/iteration_N/diffs/`
-- [ ] Verify stopping conditions work (all pass, no improvement)
+**Punctuation conflicts:**
+- TC039 (File Paths): Expects NO period after `/home/user/documents`
+- TC002-TC032: Expect periods on all sentences
 
-### Output Verification
-- [ ] Check `results/summary.md` has pass rate progression
-- [ ] Check `results/recommendation/` has best prompts
-- [ ] Open `results/recommendation/report.html` in browser
-- [ ] Review `results/iteration_N/failures.md` for analysis quality
+**To fix:** Either:
+- Update TC039 expected output to include period
+- Or add explicit "no period" instruction to TC039 input
+- Or create a consistent rule about technical content endings
+
+**Backtrack tests (TC021-TC025):**
+- All 5 failing - review if expected outputs are realistic
+- Consider if the advanced prompt needs manual improvement
+
+### 3. Run Again with New Baseline
+```bash
+cd server
+uv run python ../tests/prompt-evaluation/run_tests.py --verbose --mode llm
+```
+
+---
+
+## Completed Testing Checklist
+
+### Quick Smoke Tests ✅
+- [x] Run Mode A with limited test cases
+- [x] Run Mode B (pipeline) with limited test cases
+- [x] Verify both modes produce similar results
+
+### Full Test Run ✅
+- [x] Run all 40 test cases in Mode A
+- [x] Review pass rates: 27.5% → 40% → 67.5% (best) → 57.5%
+- [x] Identified failing categories: backtrack, punctuation edge cases
+
+### Conflict Resolution ✅
+- [x] Implemented conflict detection and merging
+- [x] Reduced 27 redundant fixes to 7
+- [x] Improved pass rate from 27.5% to 67.5%
+
+---
+
+## Future Improvements
+
+### Test Case Consistency Check
+Add pre-run validation that analyzes test cases for conflicting expectations before starting the iteration loop.
+
+### Backtrack (Advanced) Section
+- Add more specific backtrack test cases
+- Manually improve advanced prompt with better examples
+- Consider separate iteration loop for advanced section
 
 ### Integration Testing
 - [ ] Apply recommended prompts to actual Tambourine app
 - [ ] Test dictation with technical terms (AWS, git, AI)
 - [ ] Verify improvements in real usage
-
-## Review Default Prompt Aggressiveness
-
-### Issue
-The default Main prompt may be too aggressive in "cleaning" speech, potentially:
-- Removing words that aren't actually filler words
-- Over-correcting technical terms
-- Condensing speech too much despite instructions not to
-
-### To Investigate
-1. **Filler word removal** - Is it removing legitimate words like "so", "basically", "like" when they're intentional?
-2. **Backtrack corrections** (Advanced prompt) - Is "actually" always a correction, or sometimes emphasis?
-3. **LLM hallucination** - When input is unclear, does it invent phrases instead of preserving?
-
-### Location
-- Main prompt: `server/processors/llm.py` → `MAIN_PROMPT_DEFAULT`
-- Advanced prompt: `server/processors/llm.py` → `ADVANCED_PROMPT_DEFAULT`
-- Or customize in Tauri app settings
