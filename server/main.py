@@ -17,7 +17,7 @@ from typing import Annotated, Any, Final, cast
 
 import typer
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from loguru import logger
@@ -41,6 +41,7 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 from api.config_server import config_router
 from config.settings import Settings
+from processors.client_manager import ClientConnectionManager
 from processors.configuration import ConfigurationHandler
 from processors.context_manager import DictationContextManager
 from processors.turn_controller import TurnController
@@ -65,6 +66,17 @@ MDNS_CANDIDATE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^a=candidate:.*\s[a-f0-9-]+\.local\s.*$",
     re.MULTILINE | re.IGNORECASE,
 )
+
+# Set to hold background tasks to prevent garbage collection before completion
+_background_tasks: set[asyncio.Task[Any]] = set()
+
+
+def create_background_task(coro: Any) -> asyncio.Task[Any]:
+    """Create a background task that won't be garbage collected before completion."""
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
 
 
 def filter_mdns_candidates_from_sdp(sdp: str) -> str:
@@ -120,6 +132,7 @@ class AppServices:
     settings: Settings
     webrtc_handler: SmallWebRTCRequestHandler
     active_pipeline_tasks: set[asyncio.Task[None]]
+    client_manager: ClientConnectionManager
 
 
 async def run_pipeline(
@@ -187,6 +200,7 @@ async def run_pipeline(
         turn_controller=turn_controller,
         stt_services=stt_services,
         llm_services=llm_services,
+        settings=services.settings,
     )
 
     # Register event handler for client messages
@@ -201,7 +215,6 @@ async def run_pipeline(
         if not msg_type:
             return
 
-        # Handle recording control messages
         if msg_type == "start-recording":
             await turn_controller.start_recording()
             return
@@ -209,7 +222,6 @@ async def run_pipeline(
             await turn_controller.stop_recording()
             return
 
-        # Handle configuration messages
         await config_handler.handle_client_message(msg_type, data)
 
     # Build pipeline - RTVIProcessor at the start handles RTVI protocol
@@ -290,6 +302,7 @@ def initialize_services(settings: Settings) -> AppServices | None:
         settings=settings,
         webrtc_handler=SmallWebRTCRequestHandler(ice_servers=ICE_SERVERS),
         active_pipeline_tasks=set(),
+        client_manager=ClientConnectionManager(),
     )
 
 
@@ -326,7 +339,6 @@ async def lifespan(fastapi_app: FastAPI):  # noqa: ANN201
 # Create FastAPI app
 app = FastAPI(title="Tambourine Server", lifespan=lifespan)
 
-# CORS for Tauri frontend
 app.add_middleware(
     CORSMiddleware,  # type: ignore[invalid-argument-type]
     allow_origins=["*"],
@@ -364,24 +376,93 @@ async def health_check() -> dict[str, str]:
 
 
 # =============================================================================
+# Client Registration Endpoints
+# =============================================================================
+
+
+@app.post("/api/client/register")
+async def register_client(request: Request) -> dict[str, str]:
+    """Generate, register, and return a new client UUID.
+
+    This endpoint is called by clients on first connection or when their
+    stored UUID is rejected (e.g., after server restart).
+
+    Returns:
+        A dictionary containing the newly generated UUID.
+    """
+    services: AppServices = request.app.state.services
+    client_uuid = services.client_manager.generate_and_register_uuid()
+    logger.info(f"Registered new client: {client_uuid}")
+    return {"uuid": client_uuid}
+
+
+@app.get("/api/client/verify/{client_uuid}")
+async def verify_client(client_uuid: str, request: Request) -> dict[str, bool]:
+    """Verify if a client UUID is registered with the server.
+
+    This endpoint allows clients to check if their stored UUID is still valid
+    (e.g., after server restart where in-memory registrations are lost).
+
+    Returns:
+        A dictionary with 'registered' boolean indicating if UUID is valid.
+    """
+    services: AppServices = request.app.state.services
+    is_registered = services.client_manager.is_registered(client_uuid)
+    return {"registered": is_registered}
+
+
+# =============================================================================
 # WebRTC Endpoints
 # =============================================================================
 
 
 @app.post("/api/offer")
 async def webrtc_offer(
-    webrtc_request: SmallWebRTCRequest,
     request: Request,
 ) -> dict[str, str] | None:
     """Handle WebRTC offer from client using SmallWebRTCRequestHandler.
 
     This endpoint handles the WebRTC signaling handshake:
     1. Receives SDP offer from client (filtering mDNS candidates)
-    2. Creates or reuses a SmallWebRTCConnection via the handler
-    3. Returns SDP answer to client
-    4. Spawns the Pipecat pipeline as a background task
+    2. Validates client UUID from request_data (rejects unregistered UUIDs)
+    3. Disconnects any existing connection with the same UUID
+    4. Creates or reuses a SmallWebRTCConnection via the handler
+    5. Returns SDP answer to client
+    6. Spawns the Pipecat pipeline as a background task
     """
     services: AppServices = request.app.state.services
+
+    # Parse request body using from_dict to handle camelCase requestData field
+    # FastAPI's auto-parsing doesn't use the classmethod that handles the conversion
+    request_body = await request.json()
+    webrtc_request = SmallWebRTCRequest.from_dict(request_body)
+
+    # Extract client UUID from request_data
+    client_uuid: str | None = None
+    if webrtc_request.request_data:
+        client_uuid = webrtc_request.request_data.get("clientUUID")
+    logger.info(f"Incoming client UUID: {client_uuid}")
+
+    # Require UUID - clients must register first
+    if not client_uuid:
+        logger.warning("Rejected connection without client UUID")
+        raise HTTPException(
+            status_code=401,
+            detail="Client UUID required. Please register first.",
+        )
+
+    # Validate UUID is registered
+    if not services.client_manager.is_registered(client_uuid):
+        logger.warning(f"Rejected unregistered client UUID: {client_uuid}")
+        raise HTTPException(
+            status_code=401,
+            detail="Unregistered client UUID. Please register first.",
+        )
+
+    # Disconnect existing connection with same UUID (one client = one connection)
+    # Run in background - no need to wait for cleanup before proceeding
+    create_background_task(services.client_manager.disconnect_existing(client_uuid))
+    logger.info(f"Client connecting with UUID: {client_uuid}")
 
     # Filter mDNS candidates from SDP to prevent aioice resolution issues.
     # See filter_mdns_candidates_from_sdp() docstring for details.
@@ -401,6 +482,9 @@ async def webrtc_offer(
         task = asyncio.create_task(run_pipeline(connection, services))
         services.active_pipeline_tasks.add(task)
         task.add_done_callback(services.active_pipeline_tasks.discard)
+
+        # Track connection by UUID for supersession handling
+        services.client_manager.register_connection(client_uuid, connection, task)
 
     answer = await services.webrtc_handler.handle_web_request(
         request=webrtc_request,
