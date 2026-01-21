@@ -54,18 +54,61 @@ Edit `.env` and add your API keys. At minimum you need:
 # Local Whisper for STT
 WHISPER_ENABLED=true
 
-# AWS credentials for Bedrock
-AWS_ACCESS_KEY_ID=your_access_key
-AWS_SECRET_ACCESS_KEY=your_secret_key
-AWS_SESSION_TOKEN=your_session_token  # if using temporary credentials
-AWS_REGION=us-west-2
-
-# Enable Bedrock LLM
-BEDROCK_MODEL=amazon.nova-2-lite-v1:0
+# Enable Bedrock LLM (uses AWS credential chain - see below)
+BEDROCK_MODEL=amazon.nova-lite-v1:0
 
 # Increase timeout for Whisper (processes audio after recording stops)
 STT_TIMEOUT=6.0
 ```
+
+---
+
+## AWS Credentials Setup (for Bedrock)
+
+Tambourine uses the **AWS default credential chain**, so you don't need to put AWS credentials in your `.env` file. This is more secure and supports temporary credentials automatically.
+
+### Option A: AWS CLI Profile (Recommended)
+
+If you have the AWS CLI installed:
+
+```bash
+# For IAM user credentials
+aws configure
+
+# For SSO/Identity Center
+aws sso login --profile your-profile
+```
+
+Tambourine will automatically use credentials from `~/.aws/credentials` or your SSO session.
+
+### Option B: Environment Variables
+
+Export credentials in your shell (useful for CI/CD or containers):
+
+```bash
+export AWS_ACCESS_KEY_ID=your_access_key
+export AWS_SECRET_ACCESS_KEY=your_secret_key
+export AWS_REGION=us-west-2
+
+# For temporary credentials (STS)
+export AWS_SESSION_TOKEN=your_session_token
+```
+
+### Option C: IAM Role (EC2/ECS/Lambda)
+
+When running on AWS infrastructure, credentials are provided automatically via instance metadata. No configuration needed.
+
+### Verifying AWS Credentials
+
+Test that your credentials work:
+
+```bash
+aws sts get-caller-identity
+```
+
+If this returns your account info, Tambourine will be able to use Bedrock.
+
+---
 
 #### 1.2 Install Dependencies
 
