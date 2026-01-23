@@ -15,7 +15,6 @@ from pipecat.services.anthropic.llm import AnthropicLLMService
 from pipecat.services.assemblyai.stt import AssemblyAISTTService
 from pipecat.services.aws.llm import AWSBedrockLLMService
 from pipecat.services.aws.stt import AWSTranscribeSTTService
-from pipecat.services.azure.stt import AzureSTTService
 from pipecat.services.cartesia.stt import CartesiaSTTService
 from pipecat.services.cerebras.llm import CerebrasLLMService
 from pipecat.services.deepgram.stt import DeepgramSTTService
@@ -31,6 +30,19 @@ from pipecat.services.openrouter.llm import OpenRouterLLMService
 from pipecat.services.speechmatics.stt import SpeechmaticsSTTService
 from pipecat.services.stt_service import STTService
 from pipecat.services.whisper.stt import WhisperSTTService, WhisperSTTServiceMLX
+
+# Azure Speech SDK has native libraries that may not bundle properly with PyInstaller
+# Import conditionally to allow the server to run without Azure support
+try:
+    from pipecat.services.azure.stt import AzureSTTService
+
+    AZURE_AVAILABLE = True
+except (ImportError, OSError) as e:
+    AzureSTTService = None  # type: ignore[assignment, misc]
+    AZURE_AVAILABLE = False
+    import logging
+
+    logging.warning(f"Azure Speech SDK not available: {e}")
 
 # Custom service for Nemotron ASR
 from services.nvidia_stt import NVidiaWebSocketSTTService
@@ -227,7 +239,7 @@ class LLMProviderConfig:
 # STT Provider Registry
 # =============================================================================
 
-STT_PROVIDERS: Final[dict[STTProviderId, STTProviderConfig]] = {
+_STT_PROVIDERS: dict[STTProviderId, STTProviderConfig] = {
     STTProviderId.SPEECHMATICS: STTProviderConfig(
         provider_id=STTProviderId.SPEECHMATICS,
         display_name="Speechmatics",
@@ -256,17 +268,6 @@ STT_PROVIDERS: Final[dict[STTProviderId, STTProviderConfig]] = {
                 "aws_region": "region",
             },
             required_fields=("aws_access_key_id", "aws_secret_access_key", "aws_transcribe_enabled"),
-        ),
-    ),
-    STTProviderId.AZURE: STTProviderConfig(
-        provider_id=STTProviderId.AZURE,
-        display_name="Azure Speech",
-        service_class=AzureSTTService,
-        credential_mapper=MultiFieldMapper(
-            {
-                "azure_speech_key": "api_key",
-                "azure_speech_region": "region",
-            }
         ),
     ),
     STTProviderId.CARTESIA: STTProviderConfig(
@@ -330,6 +331,23 @@ STT_PROVIDERS: Final[dict[STTProviderId, STTProviderConfig]] = {
         ),
     ),
 }
+
+# Conditionally add Azure if SDK is available
+if AZURE_AVAILABLE and AzureSTTService is not None:
+    _STT_PROVIDERS[STTProviderId.AZURE] = STTProviderConfig(
+        provider_id=STTProviderId.AZURE,
+        display_name="Azure Speech",
+        service_class=AzureSTTService,
+        credential_mapper=MultiFieldMapper(
+            {
+                "azure_speech_key": "api_key",
+                "azure_speech_region": "region",
+            }
+        ),
+    )
+
+# Export as Final for type checking
+STT_PROVIDERS: Final[dict[STTProviderId, STTProviderConfig]] = _STT_PROVIDERS
 
 
 # =============================================================================

@@ -15,6 +15,15 @@ node_modules/
 release/
 dist/
 out/
+build/
+
+# Sidecar binaries (built with PyInstaller, not committed)
+app/src-tauri/binaries/tambourine-server-*/
+!app/src-tauri/binaries/.gitkeep
+
+# PyInstaller
+*.spec.bak
+server/build/
 
 # Environment
 .env

@@ -1,4 +1,5 @@
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -6,12 +7,15 @@ use tauri::{
 };
 use tauri_utils::config::BackgroundThrottlingPolicy;
 
+use sidecar::SidecarManager;
+
 mod audio;
 mod audio_mute;
 mod commands;
 mod history;
 mod mic_capture;
 mod settings;
+mod sidecar;
 mod state;
 
 #[cfg(test)]
@@ -97,6 +101,114 @@ pub(crate) fn save_setting_to_store<T: serde::Serialize>(
         .save()
         .map_err(|e| format!("Failed to save store: {}", e))?;
     Ok(())
+}
+
+/// Collect environment variables from settings store for sidecar.
+///
+/// Maps stored API keys and credentials to environment variable names
+/// that the Python server expects. Also inherits AWS credentials from
+/// the parent environment if not set in settings (for AWS credential chain).
+#[cfg(desktop)]
+fn collect_env_vars_for_sidecar(app: &AppHandle) -> Vec<(String, String)> {
+    let mut env_vars = Vec::new();
+
+    // Map settings keys to environment variable names (string values)
+    let string_mappings = [
+        ("openai_api_key", "OPENAI_API_KEY"),
+        ("anthropic_api_key", "ANTHROPIC_API_KEY"),
+        ("deepgram_api_key", "DEEPGRAM_API_KEY"),
+        ("groq_api_key", "GROQ_API_KEY"),
+        ("cerebras_api_key", "CEREBRAS_API_KEY"),
+        ("assemblyai_api_key", "ASSEMBLYAI_API_KEY"),
+        ("speechmatics_api_key", "SPEECHMATICS_API_KEY"),
+        ("google_api_key", "GOOGLE_API_KEY"),
+        ("aws_access_key_id", "AWS_ACCESS_KEY_ID"),
+        ("aws_secret_access_key", "AWS_SECRET_ACCESS_KEY"),
+        ("aws_session_token", "AWS_SESSION_TOKEN"),
+        ("aws_region", "AWS_REGION"),
+        ("bedrock_model", "BEDROCK_MODEL"),
+        ("ollama_base_url", "OLLAMA_BASE_URL"),
+        ("ollama_model", "OLLAMA_MODEL"),
+        ("openrouter_api_key", "OPENROUTER_API_KEY"),
+        ("azure_speech_key", "AZURE_SPEECH_KEY"),
+        ("azure_speech_region", "AZURE_SPEECH_REGION"),
+        ("cartesia_api_key", "CARTESIA_API_KEY"),
+        ("whisper_model", "WHISPER_MODEL"),
+        ("nemotron_asr_url", "NEMOTRON_ASR_URL"),
+    ];
+
+    // Boolean settings that enable local providers
+    let bool_mappings = [
+        ("whisper_enabled", "WHISPER_ENABLED"),
+        ("whisper_mlx_enabled", "WHISPER_MLX_ENABLED"),
+        ("aws_transcribe_enabled", "AWS_TRANSCRIBE_ENABLED"),
+    ];
+
+    // AWS env vars to inherit from parent environment if not set in settings
+    // This enables using AWS credential chain (AWS CLI profile, ~/.aws/credentials, etc.)
+    // HOME is needed for boto3 to find ~/.aws/credentials
+    let aws_env_inherit = [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_REGION",
+        "AWS_DEFAULT_REGION",
+        "AWS_PROFILE",
+        "HOME",
+    ];
+
+    if let Ok(store) = app.store("settings.json") {
+        // Collect string values from settings
+        for (store_key, env_key) in string_mappings {
+            if let Some(value) = store.get(store_key) {
+                if let Some(s) = value.as_str() {
+                    if !s.is_empty() {
+                        env_vars.push((env_key.to_string(), s.to_string()));
+                    }
+                }
+            }
+        }
+
+        // Collect boolean values from settings
+        for (store_key, env_key) in bool_mappings {
+            if let Some(value) = store.get(store_key) {
+                if let Some(b) = value.as_bool() {
+                    if b {
+                        env_vars.push((env_key.to_string(), "true".to_string()));
+                    }
+                }
+            }
+        }
+
+        log::info!(
+            "Collected {} env vars from settings: {:?}",
+            env_vars.len(),
+            env_vars.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()
+        );
+    } else {
+        log::warn!("Could not open settings store for sidecar env vars");
+    }
+
+    // Inherit AWS env vars from parent environment if not already set
+    // This allows users with AWS CLI configured to use Bedrock without re-entering creds
+    let existing_keys: std::collections::HashSet<String> = env_vars.iter().map(|(k, _)| k.clone()).collect();
+    for env_key in aws_env_inherit {
+        if !existing_keys.contains(env_key) {
+            if let Ok(value) = std::env::var(env_key) {
+                if !value.is_empty() {
+                    log::debug!("Inheriting AWS env var from parent: {}", env_key);
+                    env_vars.push((env_key.to_string(), value));
+                }
+            }
+        }
+    }
+
+    log::info!(
+        "Total env vars for sidecar (settings + inherited): {}",
+        env_vars.len()
+    );
+
+    env_vars
 }
 
 /// Start recording with sound and audio mute handling
@@ -356,6 +468,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_shell::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             commands::text::type_text,
@@ -396,6 +509,50 @@ pub fn run() {
 
             let history_storage = HistoryStorage::new(app_data_dir);
             app.manage(history_storage);
+
+            // Initialize sidecar if binaries are bundled (production mode)
+            #[cfg(desktop)]
+            {
+                if sidecar::is_sidecar_available(app.handle()) {
+                    log::info!("Sidecar binaries detected - initializing server manager");
+
+                    let sidecar_manager = Arc::new(SidecarManager::new(None));
+                    let env_vars = collect_env_vars_for_sidecar(app.handle());
+
+                    // Clone handles for async task
+                    let app_handle = app.handle().clone();
+                    let manager_clone = sidecar_manager.clone();
+
+                    // Spawn sidecar in background task
+                    tauri::async_runtime::spawn(async move {
+                        // Spawn the sidecar process
+                        if let Err(e) = manager_clone.spawn(&app_handle, env_vars).await {
+                            log::error!("Failed to spawn sidecar: {}", e);
+                            let _ = app_handle.emit("sidecar-error", e);
+                            return;
+                        }
+
+                        // Wait for health check
+                        if let Err(e) = manager_clone.wait_for_healthy().await {
+                            log::error!("Sidecar health check failed: {}", e);
+                            let _ = app_handle.emit("sidecar-error", e);
+                            return;
+                        }
+
+                        // Emit server ready event to frontend
+                        let server_url = manager_clone.server_url();
+                        log::info!("Sidecar ready at {}", server_url);
+                        let _ = app_handle.emit("sidecar-ready", server_url);
+                    });
+
+                    // Store manager for shutdown handling
+                    app.manage(sidecar_manager);
+                } else {
+                    log::info!("No sidecar binaries - running in development mode");
+                    // In dev mode, emit immediately with default URL
+                    let _ = app.emit("sidecar-ready", "http://127.0.0.1:8765");
+                }
+            }
 
             // Initialize audio mute manager (may be None on unsupported platforms)
             if let Some(audio_mute_manager) = AudioMuteManager::new() {
@@ -530,6 +687,17 @@ fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // Give frontend time to disconnect gracefully
                 std::thread::sleep(std::time::Duration::from_millis(500));
+
+                // Shutdown sidecar if running
+                if let Some(sidecar_manager) = app.try_state::<Arc<SidecarManager>>() {
+                    log::info!("Shutting down sidecar...");
+                    tauri::async_runtime::block_on(async {
+                        if let Err(e) = sidecar_manager.shutdown().await {
+                            log::error!("Sidecar shutdown error: {}", e);
+                        }
+                    });
+                }
+
                 app.exit(0);
             }
             _ => {}

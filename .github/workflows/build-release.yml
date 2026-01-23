@@ -1,0 +1,205 @@
+name: Build Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      build_sidecar:
+        description: 'Build sidecar binaries'
+        type: boolean
+        default: true
+      build_app:
+        description: 'Build Tauri app'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Build Python sidecar for each platform
+  build-sidecar:
+    if: ${{ github.event_name == 'push' || inputs.build_sidecar }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS Apple Silicon
+          - os: macos-14
+            target: aarch64-apple-darwin
+            python-version: "3.13"
+          # macOS Intel
+          - os: macos-13
+            target: x86_64-apple-darwin
+            python-version: "3.13"
+          # Windows and Linux can be added later
+          # - os: ubuntu-22.04
+          #   target: x86_64-unknown-linux-gnu
+          #   python-version: "3.13"
+          # - os: windows-2022
+          #   target: x86_64-pc-windows-msvc
+          #   python-version: "3.13"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+
+      - name: Install Python dependencies
+        working-directory: server
+        run: |
+          uv sync
+          uv pip install pyinstaller pyinstaller-hooks-contrib
+
+      - name: Build sidecar with PyInstaller
+        working-directory: server
+        run: |
+          uv run pyinstaller \
+            --distpath ../app/src-tauri/binaries \
+            --workpath build/pyinstaller \
+            --clean \
+            --noconfirm \
+            tambourine.spec
+
+      - name: Verify sidecar build
+        run: |
+          ls -la app/src-tauri/binaries/
+          ls -la app/src-tauri/binaries/tambourine-server-${{ matrix.target }}/
+
+      - name: Upload sidecar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-${{ matrix.target }}
+          path: app/src-tauri/binaries/tambourine-server-${{ matrix.target }}/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Build Tauri app with bundled sidecar
+  build-app:
+    if: ${{ github.event_name == 'push' || inputs.build_app }}
+    needs: build-sidecar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS Apple Silicon
+          - os: macos-14
+            target: aarch64-apple-darwin
+            rust-target: aarch64-apple-darwin
+          # macOS Intel
+          - os: macos-13
+            target: x86_64-apple-darwin
+            rust-target: x86_64-apple-darwin
+          # Windows and Linux can be added later
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download sidecar artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sidecar-${{ matrix.target }}
+          path: app/src-tauri/binaries/tambourine-server-${{ matrix.target }}/
+
+      - name: Make sidecar executable
+        run: |
+          chmod +x app/src-tauri/binaries/tambourine-server-${{ matrix.target }}/tambourine-server-${{ matrix.target }}
+          ls -la app/src-tauri/binaries/tambourine-server-${{ matrix.target }}/
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+
+      - name: Install pnpm dependencies
+        working-directory: app
+        run: pnpm install
+
+      - name: Build Tauri app
+        working-directory: app
+        run: pnpm tauri build --target ${{ matrix.rust-target }}
+        env:
+          # Signing keys for production builds (optional)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Upload app artifact (macOS DMG)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tambourine-dmg-${{ matrix.target }}
+          path: app/src-tauri/target/${{ matrix.rust-target }}/release/bundle/dmg/*.dmg
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload app artifact (macOS App)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tambourine-app-${{ matrix.target }}
+          path: app/src-tauri/target/${{ matrix.rust-target }}/release/bundle/macos/*.app
+          retention-days: 30
+          if-no-files-found: warn
+
+  # Create GitHub release (only on tag push)
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-app
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+
+      - name: List artifacts
+        run: |
+          find artifacts/ -type f -name "*"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/tambourine-dmg-*/*.dmg
+          draft: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

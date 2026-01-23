@@ -30,6 +30,9 @@
 	"bundle": {
 		"active": true,
 		"targets": "all",
+		"resources": [
+			"binaries/tambourine-server-aarch64-apple-darwin/"
+		],
 		"shortDescription": "Your personal voice interface for any app",
 		"longDescription": "Your personal voice interface for any app. Speak naturally and your words appear wherever your cursor is, powered by customizable AI voice dictation.",
 		"license": "AGPL-3.0",

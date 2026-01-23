@@ -11,6 +11,9 @@ Usage:
 
 import asyncio
 import re
+import sys
+import threading
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any, Final, cast
@@ -69,6 +72,34 @@ MDNS_CANDIDATE_PATTERN: Final[re.Pattern[str]] = re.compile(
 
 # Set to hold background tasks to prevent garbage collection before completion
 _background_tasks: set[asyncio.Task[Any]] = set()
+
+# Shutdown callback for sidecar mode (set by main() when --sidecar flag is used)
+_shutdown_callback: Callable[[], None] | None = None
+
+
+def stdin_shutdown_listener() -> None:
+    """Listen for shutdown command on stdin (used in sidecar mode).
+
+    When running as a Tauri sidecar, the parent process sends 'shutdown' via stdin
+    to gracefully stop the server. This avoids issues with process trees where
+    killing the bootloader PID doesn't properly signal the actual Python process.
+
+    Also supports 'health' command for quick stdin-based health checks.
+    """
+    try:
+        for line in sys.stdin:
+            command = line.strip().lower()
+            if command == "shutdown":
+                logger.info("Received shutdown command via stdin")
+                if _shutdown_callback:
+                    _shutdown_callback()
+                break
+            if command == "health":
+                # Quick health check via stdin (alternative to HTTP)
+                print("ok", flush=True)
+    except Exception as e:
+        # Stdin closed or other error - this is normal during shutdown
+        logger.debug(f"Stdin listener stopped: {e}")
 
 
 def create_background_task(coro: Any) -> asyncio.Task[Any]:
@@ -536,8 +567,13 @@ def main(
     verbose: Annotated[
         bool, typer.Option("-v", "--verbose", help="Enable verbose logging")
     ] = False,
+    sidecar: Annotated[
+        bool, typer.Option("--sidecar", help="Run in sidecar mode (stdin shutdown)")
+    ] = False,
 ) -> None:
     """Tambourine Server - Voice dictation with AI cleanup."""
+    global _shutdown_callback
+
     # Load settings first so we can use them as defaults
     try:
         settings = Settings()
@@ -558,6 +594,9 @@ def main(
     if verbose:
         logger.info("Verbose logging enabled")
 
+    if sidecar:
+        logger.info("Running in sidecar mode - listening for stdin commands")
+
     # Initialize services and store on app.state
     services = initialize_services(settings)
     if services is None:
@@ -571,16 +610,33 @@ def main(
     logger.info(f"WebRTC offer endpoint: http://{effective_host}:{effective_port}/api/offer")
     logger.info(f"Config API endpoint: http://{effective_host}:{effective_port}/api/*")
     logger.info("Waiting for Tauri client connection...")
-    logger.info("Press Ctrl+C to stop")
+    if not sidecar:
+        logger.info("Press Ctrl+C to stop")
     logger.info("=" * 60)
 
-    # Run the server
-    uvicorn.run(
+    # Create uvicorn config for programmatic control
+    config = uvicorn.Config(
         app,
         host=effective_host,
         port=effective_port,
         log_level="warning",
     )
+    server = uvicorn.Server(config)
+
+    # In sidecar mode, start stdin listener for shutdown commands
+    if sidecar:
+        # Set shutdown callback that uvicorn will check
+        def trigger_shutdown() -> None:
+            server.should_exit = True
+
+        _shutdown_callback = trigger_shutdown
+
+        # Start stdin listener in background thread
+        stdin_thread = threading.Thread(target=stdin_shutdown_listener, daemon=True)
+        stdin_thread.start()
+
+    # Run the server (blocking)
+    server.run()
 
 
 if __name__ == "__main__":

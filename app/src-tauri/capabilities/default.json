@@ -12,6 +12,22 @@
 		"core:window:allow-start-dragging",
 		"opener:default",
 		"global-shortcut:default",
-		"store:default"
+		"store:default",
+		{
+			"identifier": "shell:allow-spawn",
+			"allow": [
+				{
+					"name": "tambourine-server",
+					"sidecar": true,
+					"args": true
+				},
+				{
+					"cmd": "",
+					"args": true
+				}
+			]
+		},
+		"shell:allow-stdin-write",
+		"shell:allow-kill"
 	]
 }
